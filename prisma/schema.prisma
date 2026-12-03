@@ -1,0 +1,866 @@
+// Datagaze CRM — HR va Sales modullari.
+// ID'lar frontend mock'laridagi qiymatlar bilan bir xil saqlanadi (e1, dl8, k1 ...),
+// yangi yozuvlar uchun cuid() ishlatiladi. Pul summalari — so'mda, BigInt.
+
+generator client {
+  provider            = "prisma-client"
+  output              = "../src/generated/prisma"
+  moduleFormat        = "esm"
+  importFileExtension = "js"
+}
+
+datasource db {
+  provider = "postgresql"
+}
+
+// =====================================================================
+// HR — tashkiliy tuzilma
+// =====================================================================
+
+enum EmployeeStatus {
+  probation
+  active
+  on_leave
+  dismissed
+}
+
+model Department {
+  id        String     @id @default(cuid())
+  name      String     @unique
+  headId    String?    @unique @db.Uuid
+  head      Employee?  @relation("DepartmentHead", fields: [headId], references: [id], onDelete: SetNull)
+  positions Position[]
+  employees Employee[] @relation("EmployeeDepartment")
+  vacancies Vacancy[]
+  isActive  Boolean    @default(true)
+  createdAt DateTime   @default(now())
+  updatedAt DateTime   @updatedAt
+}
+
+model Position {
+  id           String     @id @default(cuid())
+  name         String
+  departmentId String
+  department   Department @relation(fields: [departmentId], references: [id])
+  employees    Employee[]
+  vacancies    Vacancy[]
+  isActive     Boolean    @default(true)
+}
+
+// Rol: sahifalar va amallar ruxsati (frontend src/mock/roles.js katalogi)
+model Role {
+  id          String     @id @default(cuid())
+  name        String     @unique
+  description String?
+  isSystem    Boolean    @default(false)
+  isActive    Boolean    @default(true)
+  scope       String     @default("all") // all | dept
+  salary      String? // view | edit
+  sales       String? // rep | manager | finance | admin
+  pages       String[]
+  can         Json
+  employees   Employee[]
+  createdAt   DateTime   @default(now())
+  updatedAt   DateTime   @updatedAt
+}
+
+model Employee {
+  id           String         @id @default(uuid()) @db.Uuid
+  fullName     String
+  departmentId String
+  department   Department     @relation("EmployeeDepartment", fields: [departmentId], references: [id])
+  positionId   String
+  position     Position       @relation(fields: [positionId], references: [id])
+  managerId    String?        @db.Uuid
+  manager      Employee?      @relation("Manager", fields: [managerId], references: [id], onDelete: SetNull)
+  reports      Employee[]     @relation("Manager")
+  roleId       String?
+  role         Role?          @relation(fields: [roleId], references: [id], onDelete: SetNull)
+  hiredAt      DateTime       @db.Date
+  probationEnd DateTime?      @db.Date
+  dismissedAt  DateTime?      @db.Date
+  status       EmployeeStatus @default(probation)
+  leaveBalance Int            @default(21)
+  phone        String
+  email        String         @unique
+  birthDate    DateTime?      @db.Date
+  photoUrl     String? // /uploads/employees/<fayl> — POST /api/hr/employees/:id/photo
+  salary       BigInt
+  createdAt    DateTime       @default(now())
+  updatedAt    DateTime       @updatedAt
+
+  headOf             Department?         @relation("DepartmentHead")
+  salaryHistory      SalaryHistory[]
+  requestedVacancies Vacancy[]           @relation("VacancyRequester")
+  interviews         Interview[]         @relation("InterviewParticipants")
+  events             Event[]
+  orders             Order[]             @relation("OrderEmployee")
+  signedOrders       Order[]             @relation("OrderSigner")
+  hrReports          Report[]
+  signals            Signal[]
+  checklists         Checklist[]
+  timesheetRows      TimesheetRow[]
+  attendance         Attendance[]
+  // Sales
+  deals              Deal[]              @relation("DealOwner")
+  stageChanges       DealStageHistory[]
+  transfersFrom      DealTransfer[]      @relation("TransferFrom")
+  transfersTo        DealTransfer[]      @relation("TransferTo")
+  transfersBy        DealTransfer[]      @relation("TransferBy")
+  activities         Activity[]
+  supportPilots      Pilot[]
+  pilotExtensions    PilotExtension[]
+  tenderStageChanges TenderStageChange[]
+  confirmedPayments  Payment[]
+  attachments        Attachment[]
+  auditLogs          AuditLog[]
+}
+
+enum SalaryReason {
+  hire
+  raise
+  probation_end
+  other
+}
+
+model SalaryHistory {
+  id          String       @id @default(cuid())
+  employeeId  String       @db.Uuid
+  employee    Employee     @relation(fields: [employeeId], references: [id], onDelete: Cascade)
+  date        DateTime     @db.Date
+  amount      BigInt
+  reason      SalaryReason
+  orderNumber String?
+  createdAt   DateTime     @default(now())
+
+  @@index([employeeId, date])
+}
+
+// =====================================================================
+// HR — rekrutment
+// =====================================================================
+
+model CandidateSource {
+  id           String        @id @default(cuid())
+  name         String        @unique
+  applications Application[]
+}
+
+model RejectReason {
+  id   String @id @default(cuid())
+  name String @unique
+}
+
+enum VacancyStatus {
+  requested
+  open
+  paused
+  closed
+}
+
+model Vacancy {
+  id            String        @id @default(cuid())
+  title         String
+  departmentId  String
+  department    Department    @relation(fields: [departmentId], references: [id])
+  positionId    String
+  position      Position      @relation(fields: [positionId], references: [id])
+  status        VacancyStatus @default(requested)
+  openedAt      DateTime?     @db.Date
+  closedAt      DateTime?     @db.Date
+  threshold     Int           @default(70)
+  salaryMin     BigInt?
+  salaryMax     BigInt?
+  requestedById String        @db.Uuid
+  requestedBy   Employee      @relation("VacancyRequester", fields: [requestedById], references: [id])
+  mustHave      String[]
+  niceToHave    String[]
+  experience    Int           @default(0)
+  lang          String?
+  postText      String?
+  reason        String?
+  applications  Application[]
+  createdAt     DateTime      @default(now())
+  updatedAt     DateTime      @updatedAt
+}
+
+model Candidate {
+  id             String        @id @default(cuid())
+  fullName       String
+  phone          String?
+  email          String?
+  telegram       String?
+  city           String?
+  experience     Int           @default(0)
+  skills         String[]
+  languages      String?
+  lastCompany    String?
+  expectedSalary BigInt?
+  isReserve      Boolean       @default(false)
+  resumeFile     String?
+  applications   Application[]
+  createdAt      DateTime      @default(now())
+  updatedAt      DateTime      @updatedAt
+}
+
+enum ApplicationStatus {
+  new
+  scored
+  shortlisted
+  interview
+  offer
+  hired
+  reserve
+}
+
+model Application {
+  id           String            @id @default(cuid())
+  candidateId  String
+  candidate    Candidate         @relation(fields: [candidateId], references: [id], onDelete: Cascade)
+  vacancyId    String
+  vacancy      Vacancy           @relation(fields: [vacancyId], references: [id], onDelete: Cascade)
+  sourceId     String?
+  source       CandidateSource?  @relation(fields: [sourceId], references: [id], onDelete: SetNull)
+  status       ApplicationStatus @default(new)
+  score        Int?
+  summary      String?
+  matched      String[]
+  missing      String[]
+  rejectReason String?
+  interviews   Interview[]
+  createdAt    DateTime          @default(now()) @db.Date
+
+  @@unique([candidateId, vacancyId])
+}
+
+model Interview {
+  id            String      @id @default(cuid())
+  applicationId String
+  application   Application @relation(fields: [applicationId], references: [id], onDelete: Cascade)
+  at            DateTime
+  format        String
+  participants  Employee[]  @relation("InterviewParticipants")
+  result        String?
+  rating        Int?
+}
+
+enum InboundStatus {
+  parsed
+  failed
+}
+
+model InboundMessage {
+  id         String        @id @default(cuid())
+  channel    String
+  sender     String
+  text       String
+  receivedAt DateTime
+  status     InboundStatus
+  error      String?
+}
+
+// =====================================================================
+// HR — hodisalar, buyruqlar, hisobotlar
+// =====================================================================
+
+enum EventType {
+  training
+  trip
+  day_off
+  sick
+  vacation
+}
+
+enum EventStatus {
+  draft
+  submitted
+  approved_l1
+  approved_l2
+  order_pending
+  active
+  report_due
+  closed
+  rejected
+  cancelled
+}
+
+model Event {
+  id           String      @id @default(cuid())
+  employeeId   String      @db.Uuid
+  employee     Employee    @relation(fields: [employeeId], references: [id], onDelete: Cascade)
+  type         EventType
+  start        DateTime    @db.Date
+  end          DateTime    @db.Date
+  days         Int
+  place        String?
+  purpose      String?
+  organizer    String?
+  cost         BigInt?
+  status       EventStatus @default(submitted)
+  rejectReason String?
+  order        Order?
+  reports      Report[]
+  createdAt    DateTime    @default(now())
+  updatedAt    DateTime    @updatedAt
+
+  @@index([employeeId, start])
+}
+
+enum OrderType {
+  hire
+  dismiss
+  salary
+  training
+  trip
+  vacation
+  day_off
+  other
+}
+
+enum OrderStatus {
+  draft
+  reviewed
+  signed
+  cancelled
+}
+
+model Order {
+  id         String      @id @default(cuid())
+  number     String      @unique
+  type       OrderType
+  employeeId String      @db.Uuid
+  employee   Employee    @relation("OrderEmployee", fields: [employeeId], references: [id])
+  date       DateTime    @db.Date
+  status     OrderStatus @default(draft)
+  signedById String?     @db.Uuid
+  signedBy   Employee?   @relation("OrderSigner", fields: [signedById], references: [id])
+  eventId    String?     @unique
+  event      Event?      @relation(fields: [eventId], references: [id], onDelete: SetNull)
+  replacedBy String?
+  createdAt  DateTime    @default(now())
+  updatedAt  DateTime    @updatedAt
+}
+
+enum ReportStatus {
+  due
+  submitted
+  accepted
+  returned
+}
+
+model Report {
+  id          String       @id @default(cuid())
+  eventId     String?
+  event       Event?       @relation(fields: [eventId], references: [id], onDelete: SetNull)
+  employeeId  String       @db.Uuid
+  employee    Employee     @relation(fields: [employeeId], references: [id], onDelete: Cascade)
+  due         DateTime     @db.Date
+  submittedAt DateTime?    @db.Date
+  status      ReportStatus @default(due)
+  text        String?
+  files       String[]
+  aiSummary   String?
+  place       String?
+  typeName    String?
+}
+
+enum SignalKind {
+  absent_no_order
+  late
+  report_overdue
+  probation
+  early_leave
+}
+
+model Signal {
+  id         String     @id @default(cuid())
+  kind       SignalKind
+  employeeId String     @db.Uuid
+  employee   Employee   @relation(fields: [employeeId], references: [id], onDelete: Cascade)
+  text       String
+  date       DateTime   @db.Date
+  closedAt   DateTime?
+  closeNote  String?
+}
+
+enum ChecklistKind {
+  onboarding
+  offboarding
+}
+
+enum ChecklistStatus {
+  in_progress
+  done
+}
+
+model Checklist {
+  id         String          @id @default(cuid())
+  employeeId String          @db.Uuid
+  employee   Employee        @relation(fields: [employeeId], references: [id], onDelete: Cascade)
+  kind       ChecklistKind
+  status     ChecklistStatus @default(in_progress)
+  lastDay    DateTime?       @db.Date
+  reason     String?
+  items      ChecklistItem[]
+  createdAt  DateTime        @default(now())
+}
+
+model ChecklistItem {
+  id          String    @id @default(cuid())
+  checklistId String
+  checklist   Checklist @relation(fields: [checklistId], references: [id], onDelete: Cascade)
+  position    Int       @default(0)
+  title       String
+  owner       String
+  due         DateTime? @db.Date
+  done        Boolean   @default(false)
+}
+
+// =====================================================================
+// HR — davomat va tabel
+// =====================================================================
+
+model Attendance {
+  id          String   @id @default(cuid())
+  employeeId  String   @db.Uuid
+  employee    Employee @relation(fields: [employeeId], references: [id], onDelete: Cascade)
+  date        DateTime @db.Date
+  checkIn     String?
+  checkOut    String?
+  lateMinutes Int      @default(0)
+  absent      Boolean  @default(false)
+  // Hodisa kodi (T, S, D, K, O) — kun hodisa bilan qoplangan bo'lsa
+  code        String?
+  flag        String?
+
+  @@unique([employeeId, date])
+}
+
+enum TimesheetStatus {
+  draft
+  closed
+  sent
+  confirmed
+  returned
+}
+
+model Timesheet {
+  id        String          @id @default(cuid())
+  month     String          @unique // YYYY-MM
+  status    TimesheetStatus @default(draft)
+  rows      TimesheetRow[]
+  updatedAt DateTime        @updatedAt
+}
+
+model TimesheetRow {
+  id          String    @id @default(cuid())
+  timesheetId String
+  timesheet   Timesheet @relation(fields: [timesheetId], references: [id], onDelete: Cascade)
+  employeeId  String    @db.Uuid
+  employee    Employee  @relation(fields: [employeeId], references: [id], onDelete: Cascade)
+  workDays    Int
+  worked      Int
+  vacation    Int       @default(0)
+  sick        Int       @default(0)
+  trip        Int       @default(0)
+  dayOff      Int       @default(0)
+  training    Int       @default(0)
+  absent      Int       @default(0)
+  diff        String?
+
+  @@unique([timesheetId, employeeId])
+}
+
+enum AiLogStatus {
+  ok
+  failed
+  overridden
+}
+
+model AiLog {
+  id     String      @id @default(cuid())
+  at     DateTime
+  action String
+  entity String
+  model  String
+  tokens Int
+  cost   Decimal     @db.Decimal(10, 4)
+  status AiLogStatus
+  by     String?
+}
+
+// =====================================================================
+// SALES — spravochniklar
+// =====================================================================
+
+model Product {
+  id        String  @id @default(cuid())
+  name      String  @unique
+  project   String
+  basePrice BigInt
+  isActive  Boolean @default(true)
+  deals     Deal[]
+}
+
+model LeadSource {
+  id            String         @id @default(cuid())
+  name          String         @unique
+  organizations Organization[]
+}
+
+model LostReason {
+  id    String @id @default(cuid())
+  name  String @unique
+  deals Deal[]
+}
+
+model ExpenseCategory {
+  id       String    @id @default(cuid())
+  name     String    @unique
+  expenses Expense[]
+}
+
+model TenderStage {
+  id          String              @id @default(cuid())
+  name        String
+  order       Int                 @unique
+  tenders     Tender[]
+  changesFrom TenderStageChange[] @relation("TenderStageFrom")
+  changesTo   TenderStageChange[] @relation("TenderStageTo")
+}
+
+// =====================================================================
+// SALES — tashkilotlar va bitimlar
+// =====================================================================
+
+model Organization {
+  id        String      @id @default(cuid())
+  name      String
+  inn       String      @unique
+  industry  String
+  region    String
+  address   String?
+  phone     String?
+  email     String?
+  website   String?
+  sourceId  String?
+  source    LeadSource? @relation(fields: [sourceId], references: [id], onDelete: SetNull)
+  note      String?
+  contacts  Contact[]
+  deals     Deal[]
+  createdAt DateTime    @default(now()) @db.Date
+  updatedAt DateTime    @updatedAt
+}
+
+model Contact {
+  id              String       @id @default(cuid())
+  orgId           String
+  organization    Organization @relation(fields: [orgId], references: [id], onDelete: Cascade)
+  fullName        String
+  position        String?
+  phone           String?
+  email           String?
+  isDecisionMaker Boolean      @default(false)
+  activities      Activity[]
+}
+
+enum DealStage {
+  lead
+  contact
+  presentation
+  pilot
+  purchase
+  tender
+  contract
+  active
+  renewal
+  lost
+}
+
+enum DealStatus {
+  open
+  won
+  lost
+  churned
+}
+
+enum PurchaseMethod {
+  direct
+  tender
+}
+
+model Deal {
+  id             String          @id @default(cuid())
+  orgId          String
+  organization   Organization    @relation(fields: [orgId], references: [id])
+  productId      String
+  product        Product         @relation(fields: [productId], references: [id])
+  ownerId        String          @db.Uuid
+  owner          Employee        @relation("DealOwner", fields: [ownerId], references: [id])
+  stage          DealStage       @default(lead)
+  status         DealStatus      @default(open)
+  purchaseMethod PurchaseMethod?
+  expectedAmount BigInt          @default(0)
+  lostFrom       DealStage?
+  lostReasonId   String?
+  lostReason     LostReason?     @relation(fields: [lostReasonId], references: [id])
+  lostComment    String?
+  recontactDate  DateTime?       @db.Date
+  createdAt      DateTime        @default(now()) @db.Date
+  stageChangedAt DateTime        @default(now()) @db.Date
+  updatedAt      DateTime        @updatedAt
+
+  history     DealStageHistory[]
+  transfers   DealTransfer[]
+  activities  Activity[]
+  pilots      Pilot[]
+  expenses    Expense[]
+  tender      Tender?
+  contracts   Contract[]
+  attachments Attachment[]
+  auditLogs   AuditLog[]
+
+  @@index([ownerId, stage])
+  @@index([orgId])
+}
+
+model DealStageHistory {
+  id      String     @id @default(cuid())
+  dealId  String
+  deal    Deal       @relation(fields: [dealId], references: [id], onDelete: Cascade)
+  from    DealStage?
+  to      DealStage
+  at      DateTime   @db.Date
+  // null — tizim (avtomatik o'tish)
+  byId    String?    @db.Uuid
+  by      Employee?  @relation(fields: [byId], references: [id])
+  comment String?
+
+  @@index([dealId, at])
+}
+
+model DealTransfer {
+  id     String   @id @default(cuid())
+  dealId String
+  deal   Deal     @relation(fields: [dealId], references: [id], onDelete: Cascade)
+  fromId String   @db.Uuid
+  from   Employee @relation("TransferFrom", fields: [fromId], references: [id])
+  toId   String   @db.Uuid
+  to     Employee @relation("TransferTo", fields: [toId], references: [id])
+  byId   String   @db.Uuid
+  by     Employee @relation("TransferBy", fields: [byId], references: [id])
+  at     DateTime @db.Date
+  reason String?
+}
+
+enum ActivityType {
+  call
+  letter
+  meeting
+  note
+}
+
+model Activity {
+  id           String       @id @default(cuid())
+  dealId       String
+  deal         Deal         @relation(fields: [dealId], references: [id], onDelete: Cascade)
+  contactId    String?
+  contact      Contact?     @relation(fields: [contactId], references: [id], onDelete: SetNull)
+  type         ActivityType
+  at           DateTime
+  result       String
+  participants String?
+  nextStep     String?
+  nextStepDate DateTime?    @db.Date
+  byId         String       @db.Uuid
+  by           Employee     @relation(fields: [byId], references: [id])
+
+  @@index([dealId, at])
+  @@index([nextStepDate])
+}
+
+// =====================================================================
+// SALES — test pilot, xarajatlar, ClickUp
+// =====================================================================
+
+enum PilotStatus {
+  planned
+  active
+  finished
+}
+
+enum PilotOutcome {
+  accepted
+  rejected
+}
+
+model Pilot {
+  id         String           @id @default(cuid())
+  dealId     String
+  deal       Deal             @relation(fields: [dealId], references: [id], onDelete: Cascade)
+  start      DateTime         @db.Date
+  end        DateTime         @db.Date
+  users      Int
+  supportId  String           @db.Uuid
+  support    Employee         @relation(fields: [supportId], references: [id])
+  status     PilotStatus      @default(planned)
+  outcome    PilotOutcome?
+  conclusion String?
+  extensions PilotExtension[]
+  expenses   Expense[]
+  clickup    ClickupTask[]
+  createdAt  DateTime         @default(now())
+}
+
+model PilotExtension {
+  id      String   @id @default(cuid())
+  pilotId String
+  pilot   Pilot    @relation(fields: [pilotId], references: [id], onDelete: Cascade)
+  from    DateTime @db.Date
+  to      DateTime @db.Date
+  reason  String
+  at      DateTime @db.Date
+  byId    String   @db.Uuid
+  by      Employee @relation(fields: [byId], references: [id])
+}
+
+model Expense {
+  id         String          @id @default(cuid())
+  dealId     String
+  deal       Deal            @relation(fields: [dealId], references: [id], onDelete: Cascade)
+  pilotId    String?
+  pilot      Pilot?          @relation(fields: [pilotId], references: [id], onDelete: SetNull)
+  tenderId   String?
+  tender     Tender?         @relation(fields: [tenderId], references: [id], onDelete: SetNull)
+  categoryId String
+  category   ExpenseCategory @relation(fields: [categoryId], references: [id])
+  amount     BigInt
+  at         DateTime        @db.Date
+  comment    String?
+  file       String?
+}
+
+enum ClickupStatus {
+  open
+  in_progress
+  closed
+}
+
+model ClickupTask {
+  id       String        @id @default(cuid())
+  pilotId  String
+  pilot    Pilot         @relation(fields: [pilotId], references: [id], onDelete: Cascade)
+  title    String
+  status   ClickupStatus @default(open)
+  url      String?
+  syncedAt DateTime      @default(now())
+}
+
+// =====================================================================
+// SALES — tender, shartnoma, to'lovlar
+// =====================================================================
+
+model Tender {
+  id          String              @id @default(cuid())
+  dealId      String              @unique
+  deal        Deal                @relation(fields: [dealId], references: [id], onDelete: Cascade)
+  platform    String
+  lot         String
+  announcedAt DateTime            @db.Date
+  deadline    DateTime?           @db.Date
+  stageId     String
+  stage       TenderStage         @relation(fields: [stageId], references: [id])
+  amount      BigInt
+  history     TenderStageChange[]
+  expenses    Expense[]
+}
+
+model TenderStageChange {
+  id       String       @id @default(cuid())
+  tenderId String
+  tender   Tender       @relation(fields: [tenderId], references: [id], onDelete: Cascade)
+  fromId   String?
+  from     TenderStage? @relation("TenderStageFrom", fields: [fromId], references: [id])
+  toId     String
+  to       TenderStage  @relation("TenderStageTo", fields: [toId], references: [id])
+  rollback Boolean      @default(false)
+  reason   String?
+  byId     String       @db.Uuid
+  by       Employee     @relation(fields: [byId], references: [id])
+  at       DateTime     @db.Date
+}
+
+model Contract {
+  id       String     @id @default(cuid())
+  dealId   String
+  deal     Deal       @relation(fields: [dealId], references: [id], onDelete: Cascade)
+  number   String     @unique
+  signedAt DateTime?  @db.Date
+  amount   BigInt
+  start    DateTime   @db.Date
+  end      DateTime   @db.Date
+  yearNo   Int        @default(1)
+  parentId String?
+  parent   Contract?  @relation("ContractRenewal", fields: [parentId], references: [id])
+  renewals Contract[] @relation("ContractRenewal")
+  file     String?
+  draft    Boolean    @default(false)
+  payments Payment[]
+}
+
+enum PaymentType {
+  advance
+  balance
+  support
+}
+
+enum PaymentStatus {
+  planned
+  awaiting_confirm
+  paid
+  overdue
+}
+
+model Payment {
+  id            String        @id @default(cuid())
+  contractId    String
+  contract      Contract      @relation(fields: [contractId], references: [id], onDelete: Cascade)
+  type          PaymentType
+  percent       Int
+  amount        BigInt
+  due           DateTime      @db.Date
+  paidAmount    BigInt?
+  paidAt        DateTime?     @db.Date
+  status        PaymentStatus @default(planned)
+  confirmedById String?       @db.Uuid
+  confirmedBy   Employee?     @relation(fields: [confirmedById], references: [id])
+
+  @@index([status, due])
+}
+
+model Attachment {
+  id     String   @id @default(cuid())
+  dealId String
+  deal   Deal     @relation(fields: [dealId], references: [id], onDelete: Cascade)
+  name   String
+  size   String?
+  at     DateTime @db.Date
+  byId   String   @db.Uuid
+  by     Employee @relation(fields: [byId], references: [id])
+}
+
+model AuditLog {
+  id     String    @id @default(cuid())
+  at     DateTime  @default(now())
+  // null — tizim
+  byId   String?   @db.Uuid
+  by     Employee? @relation(fields: [byId], references: [id])
+  entity String
+  ref    String
+  action String
+  dealId String?
+  deal   Deal?     @relation(fields: [dealId], references: [id], onDelete: SetNull)
+
+  @@index([at])
+  @@index([dealId])
+}

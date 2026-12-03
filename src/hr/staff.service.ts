@@ -1,0 +1,305 @@
+import { BadRequestException, ConflictException, Injectable, NotFoundException } from '@nestjs/common';
+import { randomUUID } from 'node:crypto';
+import { mkdir, unlink, writeFile } from 'node:fs/promises';
+import { join } from 'node:path';
+import { z } from 'zod';
+import { Prisma } from '../generated/prisma/client.js';
+import { PrismaService } from '../prisma/prisma.service.js';
+import type {
+  CreateEmployee,
+  departmentSchema,
+  dismissSchema,
+  employeeListQuery,
+  positionListQuery,
+  positionSchema,
+  salaryChangeSchema,
+  UpdateEmployee,
+  updateDepartmentSchema,
+  updatePositionSchema,
+} from './hr.schemas.js';
+
+export const empBrief = { select: { id: true, fullName: true } } as const;
+
+// ---------- Xodim rasmi ----------
+// Fayllar backend/uploads/employees ichida, main.ts ularni /uploads/... manzilida beradi
+export const UPLOADS_DIR = join(process.cwd(), 'uploads');
+const PHOTO_DIR = join(UPLOADS_DIR, 'employees');
+const PHOTO_TYPES: Record<string, string> = { 'image/jpeg': '.jpg', 'image/png': '.png', 'image/webp': '.webp' };
+export type UploadedImage = { buffer: Buffer; mimetype: string; size: number };
+
+// Fayl xotirada qabul qilinadi va faqat xodim topilgandan keyin diskka yoziladi (yetim fayl qolmaydi)
+export const photoUpload = {
+  limits: { fileSize: 5 * 1024 * 1024, files: 1 },
+  fileFilter: (_req: unknown, file: { mimetype: string }, cb: (err: Error | null, ok: boolean) => void) =>
+    PHOTO_TYPES[file.mimetype] ? cb(null, true) : cb(new BadRequestException('Faqat JPG, PNG yoki WEBP rasm yuklash mumkin'), false),
+};
+
+const photoPath = (url: string | null) => (url?.startsWith('/uploads/employees/') ? join(PHOTO_DIR, url.slice('/uploads/employees/'.length)) : null);
+const removeFile = async (url: string | null) => {
+  const p = photoPath(url);
+  if (p) await unlink(p).catch(() => undefined);
+};
+
+@Injectable()
+export class StaffService {
+  constructor(private readonly prisma: PrismaService) {}
+
+  // ---------- Bo'limlar va lavozimlar ----------
+  departments(active?: boolean) {
+    return this.prisma.department.findMany({
+      where: { isActive: active },
+      include: { head: empBrief, _count: { select: { employees: { where: { status: { not: 'dismissed' } } }, positions: true } } },
+      orderBy: { name: 'asc' },
+    });
+  }
+
+  async createDepartment(dto: z.infer<typeof departmentSchema>) {
+    if (dto.headId) await this.checkHead(dto.headId);
+    return this.prisma.department.create({ data: dto, include: { head: empBrief } });
+  }
+
+  async updateDepartment(id: string, dto: z.infer<typeof updateDepartmentSchema>) {
+    if (dto.headId) await this.checkHead(dto.headId, id);
+    return this.prisma.department.update({ where: { id }, data: dto, include: { head: empBrief } });
+  }
+
+  // Bog'langan yozuvlari bor bo'lim o'chirilmaydi — faolsizlantiriladi
+  async removeDepartment(id: string) {
+    const d = await this.prisma.department.findUnique({ where: { id }, include: { _count: { select: { employees: true, positions: true, vacancies: true } } } });
+    if (!d) throw new NotFoundException("Bo'lim topilmadi");
+    const { employees, positions, vacancies } = d._count;
+    if (employees || positions || vacancies) {
+      throw new ConflictException(
+        `Bo'limga bog'langan: ${employees} xodim, ${positions} lavozim, ${vacancies} vakansiya — o'chirish o'rniga faolsizlantiring`,
+      );
+    }
+    await this.prisma.department.delete({ where: { id } });
+    return { id, deleted: true };
+  }
+
+  positions(q: z.infer<typeof positionListQuery> = {}) {
+    return this.prisma.position.findMany({
+      where: { departmentId: q.departmentId, isActive: q.active },
+      include: { department: { select: { id: true, name: true } }, _count: { select: { employees: { where: { status: { not: 'dismissed' } } } } } },
+      orderBy: { name: 'asc' },
+    });
+  }
+
+  async createPosition(dto: z.infer<typeof positionSchema>) {
+    await this.checkDepartment(dto.departmentId, true);
+    await this.checkPositionName(dto.name, dto.departmentId);
+    return this.prisma.position.create({ data: dto, include: { department: { select: { id: true, name: true } } } });
+  }
+
+  async updatePosition(id: string, dto: z.infer<typeof updatePositionSchema>) {
+    if (dto.name || dto.departmentId) {
+      const cur = await this.prisma.position.findUnique({ where: { id } });
+      if (!cur) throw new NotFoundException('Lavozim topilmadi');
+      await this.checkPositionName(dto.name ?? cur.name, dto.departmentId ?? cur.departmentId, id);
+    }
+    if (dto.departmentId) {
+      await this.checkDepartment(dto.departmentId, true);
+      const busy = await this.prisma.employee.count({ where: { positionId: id, departmentId: { not: dto.departmentId }, status: { not: 'dismissed' } } });
+      if (busy) throw new ConflictException(`Lavozimda boshqa bo'limning ${busy} ta xodimi bor — bo'limni o'zgartirib bo'lmaydi`);
+    }
+    return this.prisma.position.update({ where: { id }, data: dto, include: { department: { select: { id: true, name: true } } } });
+  }
+
+  async removePosition(id: string) {
+    const p = await this.prisma.position.findUnique({ where: { id }, include: { _count: { select: { employees: true, vacancies: true } } } });
+    if (!p) throw new NotFoundException('Lavozim topilmadi');
+    if (p._count.employees || p._count.vacancies) {
+      throw new ConflictException(`Lavozimga bog'langan: ${p._count.employees} xodim, ${p._count.vacancies} vakansiya — o'chirish o'rniga faolsizlantiring`);
+    }
+    await this.prisma.position.delete({ where: { id } });
+    return { id, deleted: true };
+  }
+
+  private async checkDepartment(id: string, mustBeActive: boolean) {
+    const d = await this.prisma.department.findUnique({ where: { id } });
+    if (!d) throw new BadRequestException("Bo'lim topilmadi");
+    if (mustBeActive && !d.isActive) throw new BadRequestException(`"${d.name}" bo'limi faol emas`);
+    return d;
+  }
+
+  // Bir bo'limda bir xil nomli lavozim bo'lmasin (katta-kichik harf farqsiz)
+  private async checkPositionName(name: string, departmentId: string, exceptId?: string) {
+    const dup = await this.prisma.position.findFirst({
+      where: { departmentId, name: { equals: name, mode: 'insensitive' }, id: exceptId ? { not: exceptId } : undefined },
+    });
+    if (dup) throw new ConflictException("Bu bo'limda shunday lavozim allaqachon bor");
+  }
+
+  private async checkHead(headId: string, departmentId?: string) {
+    const e = await this.prisma.employee.findUnique({ where: { id: headId }, include: { headOf: true } });
+    if (!e || e.status === 'dismissed') throw new BadRequestException('Boshliq sifatida tanlangan xodim topilmadi');
+    if (e.headOf && e.headOf.id !== departmentId) throw new ConflictException(`${e.fullName} allaqachon "${e.headOf.name}" bo'limi boshlig'i`);
+  }
+
+  // ---------- Xodimlar ----------
+  employees(q: z.infer<typeof employeeListQuery>) {
+    return this.prisma.employee.findMany({
+      where: {
+        departmentId: q.departmentId,
+        roleId: q.roleId,
+        status: q.status,
+        OR: q.q ? [{ fullName: { contains: q.q, mode: 'insensitive' } }, { email: { contains: q.q, mode: 'insensitive' } }] : undefined,
+      },
+      include: {
+        department: { select: { id: true, name: true } },
+        position: { select: { id: true, name: true } },
+        manager: empBrief,
+        role: { select: { id: true, name: true } },
+      },
+      orderBy: { fullName: 'asc' },
+    });
+  }
+
+  async employee(id: string) {
+    const e = await this.prisma.employee.findUnique({
+      where: { id },
+      include: {
+        department: true,
+        position: true,
+        manager: empBrief,
+        role: { select: { id: true, name: true } },
+        reports: empBrief,
+        salaryHistory: { orderBy: { date: 'asc' } },
+        events: { orderBy: { start: 'desc' }, include: { order: { select: { id: true, number: true, status: true } } } },
+        orders: { orderBy: { date: 'desc' } },
+        checklists: { include: { items: { orderBy: { position: 'asc' } } } },
+        signals: { where: { closedAt: null }, orderBy: { date: 'desc' } },
+        hrReports: { orderBy: { due: 'desc' } },
+      },
+    });
+    if (!e) throw new NotFoundException('Xodim topilmadi');
+    return e;
+  }
+
+  async createEmployee(dto: CreateEmployee) {
+    await this.checkPlacement({ departmentId: dto.departmentId, positionId: dto.positionId, roleId: dto.roleId, managerId: dto.managerId });
+    const { salary, orderNumber, ...data } = dto;
+    return this.prisma.employee.create({
+      data: { ...data, salary, salaryHistory: { create: { date: dto.hiredAt, amount: salary, reason: 'hire', orderNumber } } },
+      include: { department: { select: { id: true, name: true } }, position: { select: { id: true, name: true } }, role: { select: { id: true, name: true } } },
+    });
+  }
+
+  async updateEmployee(id: string, dto: UpdateEmployee) {
+    const cur = await this.prisma.employee.findUnique({ where: { id } });
+    if (!cur) throw new NotFoundException('Xodim topilmadi');
+    if (dto.managerId === id) throw new BadRequestException("Xodim o'ziga o'zi rahbar bo'la olmaydi");
+    // Faqat o'zgarayotgan qiymatlar tekshiriladi (eski faolsiz bo'limdagi xodimni tahrirlash mumkin)
+    await this.checkPlacement({
+      departmentId: dto.departmentId ?? cur.departmentId,
+      positionId: dto.positionId ?? cur.positionId,
+      roleId: dto.roleId !== undefined && dto.roleId !== cur.roleId ? dto.roleId : undefined,
+      managerId: dto.managerId !== undefined && dto.managerId !== cur.managerId ? dto.managerId : undefined,
+      checkActive: { department: dto.departmentId !== undefined && dto.departmentId !== cur.departmentId, position: dto.positionId !== undefined && dto.positionId !== cur.positionId },
+    });
+    return this.prisma.employee.update({
+      where: { id },
+      data: dto,
+      include: { department: { select: { id: true, name: true } }, position: { select: { id: true, name: true } }, role: { select: { id: true, name: true } } },
+    });
+  }
+
+  async removeEmployee(id: string) {
+    const e = await this.prisma.employee.findUnique({ where: { id } });
+    if (!e) throw new NotFoundException('Xodim topilmadi');
+    try {
+      await this.prisma.employee.delete({ where: { id } });
+    } catch (err) {
+      if (err instanceof Prisma.PrismaClientKnownRequestError && err.code === 'P2003') {
+        throw new ConflictException(
+          `${e.fullName} tizimdagi boshqa yozuvlarga bog'langan (hodisa, buyruq, vakansiya, bitim…) — o'chirish o'rniga ishdan bo'shating`,
+        );
+      }
+      throw err;
+    }
+    await removeFile(e.photoUrl);
+    return { id, deleted: true };
+  }
+
+  // Rasmni almashtirish (file) yoki olib tashlash (null); eski fayl o'chiriladi
+  async setPhoto(id: string, file: UploadedImage | null) {
+    const e = await this.prisma.employee.findUnique({ where: { id }, select: { photoUrl: true } });
+    if (!e) throw new NotFoundException('Xodim topilmadi');
+    let photoUrl: string | null = null;
+    if (file) {
+      const name = `${randomUUID()}${PHOTO_TYPES[file.mimetype]}`;
+      await mkdir(PHOTO_DIR, { recursive: true });
+      await writeFile(join(PHOTO_DIR, name), file.buffer);
+      photoUrl = `/uploads/employees/${name}`;
+    }
+    const saved = await this.prisma.employee.update({ where: { id }, data: { photoUrl }, select: { id: true, photoUrl: true } });
+    if (e.photoUrl !== photoUrl) await removeFile(e.photoUrl);
+    return saved;
+  }
+
+  // Lavozim tanlangan bo'limga tegishli bo'lishi, bo'lim/lavozim/rol faol bo'lishi shart
+  private async checkPlacement(p: {
+    departmentId: string;
+    positionId: string;
+    roleId?: string | null;
+    managerId?: string | null;
+    checkActive?: { department: boolean; position: boolean };
+  }) {
+    const active = p.checkActive ?? { department: true, position: true };
+    const dept = await this.checkDepartment(p.departmentId, active.department);
+    const pos = await this.prisma.position.findUnique({ where: { id: p.positionId } });
+    if (!pos) throw new BadRequestException('Lavozim topilmadi');
+    if (pos.departmentId !== p.departmentId) throw new BadRequestException(`"${pos.name}" lavozimi "${dept.name}" bo'limiga tegishli emas`);
+    if (active.position && !pos.isActive) throw new BadRequestException(`"${pos.name}" lavozimi faol emas`);
+    if (p.roleId) {
+      const role = await this.prisma.role.findUnique({ where: { id: p.roleId } });
+      if (!role) throw new BadRequestException('Rol topilmadi');
+      if (!role.isActive) throw new BadRequestException(`"${role.name}" roli faol emas`);
+    }
+    if (p.managerId) {
+      const m = await this.prisma.employee.findUnique({ where: { id: p.managerId } });
+      if (!m || m.status === 'dismissed') throw new BadRequestException('Rahbar sifatida tanlangan xodim topilmadi');
+    }
+  }
+
+  // Maosh o'zgarishi — tarixga yoziladi
+  changeSalary(id: string, dto: z.infer<typeof salaryChangeSchema>) {
+    return this.prisma.employee.update({
+      where: { id },
+      data: {
+        salary: dto.amount,
+        ...(dto.reason === 'probation_end' ? { status: 'active', probationEnd: dto.date } : {}),
+        salaryHistory: { create: { date: dto.date, amount: dto.amount, reason: dto.reason, orderNumber: dto.orderNumber } },
+      },
+      include: { salaryHistory: { orderBy: { date: 'asc' } } },
+    });
+  }
+
+  async dismiss(id: string, dto: z.infer<typeof dismissSchema>) {
+    const e = await this.prisma.employee.findUniqueOrThrow({ where: { id } });
+    if (e.status === 'dismissed') throw new BadRequestException('Xodim allaqachon ishdan ketgan');
+    return this.prisma.employee.update({
+      where: { id },
+      data: {
+        status: 'dismissed',
+        dismissedAt: dto.date,
+        checklists: {
+          create: {
+            kind: 'offboarding',
+            lastDay: dto.date,
+            reason: dto.reason,
+            items: {
+              create: [
+                { position: 0, title: 'Ariza fayli yuklash', owner: "HR mas'ul" },
+                { position: 1, title: 'Ishlarni topshirish', owner: 'Boshliq' },
+                { position: 2, title: 'Noutbuk va propuskni qaytarish', owner: 'Texnik yordam', due: dto.date },
+                { position: 3, title: 'Akkauntlarni yopish', owner: 'Admin', due: dto.date },
+                { position: 4, title: 'Yakuniy hisob-kitob (Finance)', owner: 'Finance' },
+              ],
+            },
+          },
+        },
+      },
+    });
+  }
+}

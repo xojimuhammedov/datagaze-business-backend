@@ -1,0 +1,41 @@
+import type { DealStage } from '../generated/prisma/enums.js';
+
+// TZ 3-bo'lim — src/mock/sales.js bilan bir xil
+export const STAGE_ORDER: DealStage[] = ['lead', 'contact', 'presentation', 'pilot', 'purchase', 'tender', 'contract', 'active', 'renewal'];
+export const OPEN_STAGES: DealStage[] = ['lead', 'contact', 'presentation', 'pilot', 'purchase', 'tender', 'contract'];
+export const AUTO_STAGES: DealStage[] = ['active', 'renewal'];
+
+export const NEXT: Record<DealStage, DealStage[]> = {
+  lead: ['contact'],
+  contact: ['presentation'],
+  presentation: ['pilot', 'purchase'],
+  pilot: ['purchase'],
+  purchase: ['tender', 'contract'],
+  tender: ['contract'],
+  contract: [],
+  active: [],
+  renewal: [],
+  lost: [],
+};
+
+export const STAGE_LABEL: Record<DealStage, string> = {
+  lead: 'Lid',
+  contact: 'Aloqa',
+  presentation: 'Prezentatsiya',
+  pilot: 'Test pilot',
+  purchase: "Xarid yo'li",
+  tender: 'Tender',
+  contract: 'Shartnoma',
+  active: 'Faol mijoz',
+  renewal: 'Yangilanish',
+  lost: 'Rad etildi',
+};
+
+export const ACTIVITY_LABEL = { call: "Qo'ng'iroq", letter: 'Xat', meeting: 'Uchrashuv', note: 'Izoh' } as const;
+
+// To'lov rejasi: avans 30% (imzodan +10 kun), qoldiq 70% (+60 kun)
+export const ADVANCE_PERCENT = 30;
+export const ADVANCE_DAYS = 10;
+export const BALANCE_DAYS = 60;
+
+export const som = (n: bigint | number) => `${Number(n).toLocaleString('ru-RU')} so'm`;

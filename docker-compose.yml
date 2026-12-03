@@ -1,0 +1,23 @@
+services:
+  db:
+    image: postgres:17-alpine
+    container_name: datagaze-crm-db
+    restart: unless-stopped
+    environment:
+      POSTGRES_USER: datagaze
+      POSTGRES_PASSWORD: datagaze
+      POSTGRES_DB: datagaze_crm
+      TZ: Asia/Tashkent
+    ports:
+      # 5432 kompyuterda band — container 5433 orqali ochiladi
+      - '5433:5432'
+    volumes:
+      - pgdata:/var/lib/postgresql/data
+    healthcheck:
+      test: ['CMD-SHELL', 'pg_isready -U datagaze -d datagaze_crm']
+      interval: 5s
+      timeout: 3s
+      retries: 10
+
+volumes:
+  pgdata:

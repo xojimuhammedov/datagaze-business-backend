@@ -1,0 +1,12 @@
+node_modules
+dist
+coverage
+# Keep environment variables out of version control
+.env
+/src/generated/prisma
+
+# Yuklangan fayllar (xodim rasmlari)
+/uploads
+
+# TypeScript build cache
+*.tsbuildinfo
