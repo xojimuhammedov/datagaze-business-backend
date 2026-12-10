@@ -10,7 +10,11 @@ export interface ActorAccess {
   can: RoleCan;
   scope: 'all' | 'dept';
   salary: 'view' | 'edit' | null;
+  sales: SalesLevel | null; // Role.sales — Sales modulidagi daraja
 }
+
+export type SalesLevel = 'rep' | 'manager' | 'finance' | 'admin';
+const SALES_LEVELS: readonly SalesLevel[] = ['rep', 'manager', 'finance', 'admin'];
 
 export const FORBIDDEN = "Bu amal uchun ruxsat yo'q";
 export const forbid = (): never => {
@@ -18,7 +22,7 @@ export const forbid = (): never => {
 };
 
 // Rolsiz, faolsiz rolli yoki ishdan bo'shatilgan xodim — hech qanday ruxsatsiz, faqat o'z hodisalari
-export const NO_ROLE = { can: { ownEventsOnly: true } as RoleCan, scope: 'dept' as const, salary: null };
+export const NO_ROLE = { can: { ownEventsOnly: true } as RoleCan, scope: 'dept' as const, salary: null, sales: null };
 
 export async function loadActor(prisma: PrismaService, actorId: string): Promise<ActorAccess> {
   const e = await prisma.employee.findUnique({ where: { id: actorId }, select: { id: true, departmentId: true, status: true, role: true } });
@@ -31,6 +35,7 @@ export async function loadActor(prisma: PrismaService, actorId: string): Promise
     can: (role.can ?? {}) as RoleCan,
     scope: role.scope === 'dept' ? 'dept' : 'all',
     salary: role.salary === 'view' || role.salary === 'edit' ? role.salary : null,
+    sales: SALES_LEVELS.includes(role.sales as SalesLevel) ? (role.sales as SalesLevel) : null,
   };
 }
 
@@ -52,6 +57,14 @@ export function requireCan(a: ActorAccess, key: string) {
 
 export function requireAdmin(a: ActorAccess) {
   if (!isAdmin(a)) forbid();
+}
+
+// Sales spravochniklari (lid manbalari, rad sabablari, mahsulotlar) — frontend dict: 'all', ya'ni faqat Sales admin.
+// Finance (dict: 'expense') faqat xarajat kategoriyalarini tahrirlaydi.
+export const canEditSalesDict = (a: ActorAccess) => a.sales === 'admin';
+
+export function requireSalesDictEditor(a: ActorAccess) {
+  if (!canEditSalesDict(a)) forbid();
 }
 
 // ---------- Hodisalar ----------

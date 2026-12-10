@@ -557,25 +557,38 @@ model AiLog {
 // SALES — spravochniklar
 // =====================================================================
 
+// Sales spravochniklari (Sozlamalar → Spravochniklar). Seed yozuvlari frontend mock ID'lari (sp1, ls1, lr1),
+// API orqali yaratilganlari UUID. O'chirish faqat hech qayerda ishlatilmagan bo'lsa (FK Restrict + servisda 409).
 model Product {
-  id        String  @id @default(cuid())
-  name      String  @unique
-  project   String
-  basePrice BigInt
-  isActive  Boolean @default(true)
+  id        String   @id @default(uuid())
+  name      String   @unique @db.VarChar(120)
+  project   String?  @db.VarChar(50) // loyiha kodi, masalan PRJ-DLP
+  basePrice BigInt   @default(0) // so'm; JSON'da number
+  isActive  Boolean  @default(true)
+  sortOrder Int      @default(0)
+  createdAt DateTime @default(now())
+  updatedAt DateTime @default(now()) @updatedAt
   deals     Deal[]
 }
 
 model LeadSource {
-  id            String         @id @default(cuid())
-  name          String         @unique
+  id            String         @id @default(uuid())
+  name          String         @unique @db.VarChar(120)
+  isActive      Boolean        @default(true)
+  sortOrder     Int            @default(0)
+  createdAt     DateTime       @default(now())
+  updatedAt     DateTime       @default(now()) @updatedAt
   organizations Organization[]
 }
 
 model LostReason {
-  id    String @id @default(cuid())
-  name  String @unique
-  deals Deal[]
+  id        String   @id @default(uuid())
+  name      String   @unique @db.VarChar(120)
+  isActive  Boolean  @default(true)
+  sortOrder Int      @default(0)
+  createdAt DateTime @default(now())
+  updatedAt DateTime @default(now()) @updatedAt
+  deals     Deal[]
 }
 
 model ExpenseCategory {
@@ -608,7 +621,7 @@ model Organization {
   email     String?
   website   String?
   sourceId  String?
-  source    LeadSource? @relation(fields: [sourceId], references: [id], onDelete: SetNull)
+  source    LeadSource? @relation(fields: [sourceId], references: [id], onDelete: Restrict)
   note      String?
   contacts  Contact[]
   deals     Deal[]
@@ -658,7 +671,7 @@ model Deal {
   orgId          String
   organization   Organization    @relation(fields: [orgId], references: [id])
   productId      String
-  product        Product         @relation(fields: [productId], references: [id])
+  product        Product         @relation(fields: [productId], references: [id], onDelete: Restrict)
   ownerId        String          @db.Uuid
   owner          Employee        @relation("DealOwner", fields: [ownerId], references: [id])
   stage          DealStage       @default(lead)
@@ -667,7 +680,7 @@ model Deal {
   expectedAmount BigInt          @default(0)
   lostFrom       DealStage?
   lostReasonId   String?
-  lostReason     LostReason?     @relation(fields: [lostReasonId], references: [id])
+  lostReason     LostReason?     @relation(fields: [lostReasonId], references: [id], onDelete: Restrict)
   lostComment    String?
   recontactDate  DateTime?       @db.Date
   createdAt      DateTime        @default(now()) @db.Date

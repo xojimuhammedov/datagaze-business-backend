@@ -293,11 +293,12 @@ async function seedHr() {
 }
 
 async function seedSales() {
+  // Sales spravochniklari: ID — mock ID (sp1, ls1, lr1), tartib — mock'dagi o'rni
   await prisma.product.createMany({
-    data: S.products.map((p: any) => ({ ...p, basePrice: BigInt(p.basePrice) })),
+    data: S.products.map((p: any, i: number) => ({ ...p, project: p.project || null, basePrice: BigInt(p.basePrice), sortOrder: i })),
   });
-  await prisma.leadSource.createMany({ data: S.leadSources });
-  await prisma.lostReason.createMany({ data: S.lostReasons });
+  await prisma.leadSource.createMany({ data: S.leadSources.map((s: any, i: number) => ({ id: s.id, name: s.name, sortOrder: i })) });
+  await prisma.lostReason.createMany({ data: S.lostReasons.map((r: any, i: number) => ({ id: r.id, name: r.name, sortOrder: i })) });
   await prisma.expenseCategory.createMany({ data: S.expenseCategories });
   await prisma.tenderStage.createMany({ data: S.tenderStages });
 

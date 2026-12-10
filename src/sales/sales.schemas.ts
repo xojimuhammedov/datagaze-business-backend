@@ -161,13 +161,47 @@ export const auditQuery = z.object({
 });
 
 // ---------- Spravochniklar ----------
-export const dictKind = z.enum(['lead-sources', 'lost-reasons', 'expense-categories']);
+// Eski umumiy spravochnik yo'li — endi faqat xarajat kategoriyalari (keyingi bosqichda alohida endpointga o'tadi)
+export const dictKind = z.enum(['expense-categories']);
 export const dictItemSchema = z.object({ name: zText });
-export const productSchema = z.object({
-  name: zText,
-  project: zText,
-  basePrice: zMoney,
-  isActive: z.boolean().default(true),
-});
-export const updateProductSchema = productSchema.partial();
+
+// ---------- Sales spravochniklari: lid manbalari, rad sabablari, mahsulotlar ----------
+const dictName = z
+  .string({ error: 'Nomini kiriting' })
+  .trim()
+  .min(1, 'Nomini kiriting')
+  .max(120, 'Nom 120 belgidan oshmasin');
+const sortOrderMsg = 'Tartib — 0 yoki musbat butun son';
+const dictSortOrder = z.number({ error: sortOrderMsg }).int(sortOrderMsg).min(0, sortOrderMsg).max(2_147_483_647, sortOrderMsg);
+const dictIsActive = z.boolean({ error: 'Faollik — true yoki false' });
+const priceMsg = 'Narx — 0 yoki musbat butun son';
+const basePrice = z
+  .number({ error: priceMsg })
+  .int(priceMsg)
+  .min(0, priceMsg)
+  .max(Number.MAX_SAFE_INTEGER, 'Narx juda katta')
+  .transform((v) => BigInt(v));
+// Bo'sh string → null; berilmasa (PATCH) o'zgarmaydi
+const project = z
+  .string({ error: 'Loyiha kodi matn bo‘lishi kerak' })
+  .trim()
+  .max(50, 'Loyiha kodi 50 belgidan oshmasin')
+  .nullish()
+  .transform((v) => (v === '' ? null : v));
+
+// ?active=true → faqat faollari; berilmasa — hammasi (faolsizlari ham)
+export const salesDictListQuery = z.object({ active: z.stringbool({ error: 'active — true yoki false' }).optional() });
+
+const salesDictBase = z.object({ name: dictName, isActive: dictIsActive, sortOrder: dictSortOrder });
+export const salesDictCreateSchema = salesDictBase.partial({ isActive: true, sortOrder: true });
+export const salesDictUpdateSchema = salesDictBase.partial();
+export type SalesDictCreate = z.infer<typeof salesDictCreateSchema>;
+export type SalesDictUpdate = z.infer<typeof salesDictUpdateSchema>;
+
+const productBase = z.object({ name: dictName, project, basePrice: basePrice, isActive: dictIsActive, sortOrder: dictSortOrder });
+export const productCreateSchema = productBase.partial({ project: true, isActive: true, sortOrder: true });
+export const productUpdateSchema = productBase.partial();
+export type ProductCreate = z.infer<typeof productCreateSchema>;
+export type ProductUpdate = z.infer<typeof productUpdateSchema>;
+
 export const tenderStageSchema = z.object({ name: zText, order: z.number().int().positive() });

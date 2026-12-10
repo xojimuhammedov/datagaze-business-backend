@@ -1,5 +1,5 @@
 import type { PrismaService } from '../prisma/prisma.service.js';
-import { type ActorAccess, canApproveEvent, canRejectEvent, canSeeEvent, eventScopeWhere, hideSalary, loadActor, stripSalaryInput } from './access.js';
+import { type ActorAccess, canApproveEvent, canEditSalesDict, canRejectEvent, canSeeEvent, eventScopeWhere, hideSalary, loadActor, stripSalaryInput } from './access.js';
 
 const actor = (over: Partial<ActorAccess> & { can?: ActorAccess['can'] } = {}): ActorAccess => ({
   id: 'me',
@@ -7,6 +7,7 @@ const actor = (over: Partial<ActorAccess> & { can?: ActorAccess['can'] } = {}): 
   can: {},
   scope: 'all',
   salary: null,
+  sales: null,
   ...over,
 });
 const ev = (over: Partial<{ status: string; type: string; employeeId: string; employeeDeptId: string }> = {}) => ({
@@ -104,5 +105,24 @@ describe('loadActor', () => {
 
   it('xodim topilmasa — 403', async () => {
     await expect(loadActor(prismaWith(null), 'me')).rejects.toThrow("xodim topilmadi");
+  });
+});
+
+describe('canEditSalesDict (frontend dict: all)', () => {
+  it("faqat sales='admin' yoza oladi; finance, manager, rep, rolsiz — yo'q", () => {
+    expect(canEditSalesDict(actor({ sales: 'admin' }))).toBe(true);
+    for (const sales of ['finance', 'manager', 'rep', null] as const) expect(canEditSalesDict(actor({ sales }))).toBe(false);
+    // HR admin flagi Sales spravochnikiga ruxsat bermaydi
+    expect(canEditSalesDict(actor({ can: { admin: 'all' } }))).toBe(false);
+  });
+
+  it("loadActor rolning sales darajasini o'qiydi, faolsiz rol / bo'shatilgan xodimda null", async () => {
+    const prismaWith = (status: string, role: unknown) =>
+      ({ employee: { findUnique: vi.fn().mockResolvedValue({ id: 'me', departmentId: 'd1', status, role }) } }) as unknown as PrismaService;
+    const role = { isActive: true, can: {}, scope: 'all', salary: null, sales: 'admin' };
+    expect((await loadActor(prismaWith('active', role), 'me')).sales).toBe('admin');
+    expect((await loadActor(prismaWith('active', { ...role, isActive: false }), 'me')).sales).toBeNull();
+    expect((await loadActor(prismaWith('dismissed', role), 'me')).sales).toBeNull();
+    expect((await loadActor(prismaWith('active', { ...role, sales: 'boss' }), 'me')).sales).toBeNull();
   });
 });

@@ -1,10 +1,12 @@
 import { Body, Controller, Delete, Get, Param, Patch, Post, Query } from '@nestjs/common';
 import { ApiTags } from '@nestjs/swagger';
 import { z } from 'zod';
+import { type ActorAccess, ActorAccessPipe, requireSalesDictEditor } from '../common/access.js';
 import { Actor, requireActor } from '../common/actor.js';
 import { idParam } from '../common/zod.js';
 import { PrismaService } from '../prisma/prisma.service.js';
 import { DealsService } from './deals.service.js';
+import { SalesDictionariesService } from './dictionaries.service.js';
 import { ExecutionService } from './execution.service.js';
 import { OrganizationsService } from './organizations.service.js';
 import * as S from './sales.schemas.js';
@@ -200,63 +202,124 @@ export class ExecutionController {
   }
 }
 
-// ---------- Spravochniklar ----------
+// ---------- Spravochniklar: lid manbalari, rad sabablari, mahsulotlar ----------
+// O'qish — Sales'ga kiradigan barcha rollar; yozish — faqat Sales admin (dict: 'all'), qolganlarga 403.
 @ApiTags('Sales · Spravochniklar')
-@Controller('sales/dictionaries')
-export class SalesDictionariesController {
-  constructor(private readonly prisma: PrismaService) {}
+@Controller('sales')
+export class SalesDictionaryItemsController {
+  constructor(private readonly dicts: SalesDictionariesService) {}
 
-  private model(kind: z.infer<typeof S.dictKind>) {
-    return {
-      'lead-sources': this.prisma.leadSource,
-      'lost-reasons': this.prisma.lostReason,
-      'expense-categories': this.prisma.expenseCategory,
-    }[kind] as unknown as {
-      create: (a: object) => Promise<unknown>;
-      update: (a: object) => Promise<unknown>;
-      delete: (a: object) => Promise<unknown>;
-    };
+  // --- Lid manbalari ---
+  @Get('lead-sources')
+  leadSources(@Query({ schema: S.salesDictListQuery }) q: z.infer<typeof S.salesDictListQuery>) {
+    return this.dicts.list('lead-sources', q.active);
   }
 
-  @Get()
-  async all() {
-    const [products, leadSources, lostReasons, expenseCategories, tenderStages] = await Promise.all([
-      this.prisma.product.findMany({ orderBy: { name: 'asc' } }),
-      this.prisma.leadSource.findMany({ orderBy: { name: 'asc' } }),
-      this.prisma.lostReason.findMany({ orderBy: { name: 'asc' } }),
-      this.prisma.expenseCategory.findMany({ orderBy: { name: 'asc' } }),
-      this.prisma.tenderStage.findMany({ orderBy: { order: 'asc' } }),
-    ]);
-    return { products, leadSources, lostReasons, expenseCategories, tenderStages };
+  @Post('lead-sources')
+  createLeadSource(@Body({ schema: S.salesDictCreateSchema }) body: S.SalesDictCreate, @Actor(ActorAccessPipe) a: ActorAccess) {
+    requireSalesDictEditor(a);
+    return this.dicts.create('lead-sources', body);
+  }
+
+  @Patch('lead-sources/:id')
+  updateLeadSource(@Param('id', { schema: idParam }) id: string, @Body({ schema: S.salesDictUpdateSchema }) body: S.SalesDictUpdate, @Actor(ActorAccessPipe) a: ActorAccess) {
+    requireSalesDictEditor(a);
+    return this.dicts.update('lead-sources', id, body);
+  }
+
+  @Delete('lead-sources/:id')
+  removeLeadSource(@Param('id', { schema: idParam }) id: string, @Actor(ActorAccessPipe) a: ActorAccess) {
+    requireSalesDictEditor(a);
+    return this.dicts.remove('lead-sources', id);
+  }
+
+  // --- Rad sabablari ---
+  @Get('lost-reasons')
+  lostReasons(@Query({ schema: S.salesDictListQuery }) q: z.infer<typeof S.salesDictListQuery>) {
+    return this.dicts.list('lost-reasons', q.active);
+  }
+
+  @Post('lost-reasons')
+  createLostReason(@Body({ schema: S.salesDictCreateSchema }) body: S.SalesDictCreate, @Actor(ActorAccessPipe) a: ActorAccess) {
+    requireSalesDictEditor(a);
+    return this.dicts.create('lost-reasons', body);
+  }
+
+  @Patch('lost-reasons/:id')
+  updateLostReason(@Param('id', { schema: idParam }) id: string, @Body({ schema: S.salesDictUpdateSchema }) body: S.SalesDictUpdate, @Actor(ActorAccessPipe) a: ActorAccess) {
+    requireSalesDictEditor(a);
+    return this.dicts.update('lost-reasons', id, body);
+  }
+
+  @Delete('lost-reasons/:id')
+  removeLostReason(@Param('id', { schema: idParam }) id: string, @Actor(ActorAccessPipe) a: ActorAccess) {
+    requireSalesDictEditor(a);
+    return this.dicts.remove('lost-reasons', id);
+  }
+
+  // --- Mahsulotlar ---
+  @Get('products')
+  products(@Query({ schema: S.salesDictListQuery }) q: z.infer<typeof S.salesDictListQuery>) {
+    return this.dicts.list('products', q.active);
   }
 
   @Post('products')
-  createProduct(@Body({ schema: S.productSchema }) body: z.infer<typeof S.productSchema>) {
-    return this.prisma.product.create({ data: body });
+  createProduct(@Body({ schema: S.productCreateSchema }) body: S.ProductCreate, @Actor(ActorAccessPipe) a: ActorAccess) {
+    requireSalesDictEditor(a);
+    return this.dicts.create('products', body);
   }
 
   @Patch('products/:id')
-  updateProduct(@Param('id', { schema: idParam }) id: string, @Body({ schema: S.updateProductSchema }) body: z.infer<typeof S.updateProductSchema>) {
-    return this.prisma.product.update({ where: { id }, data: body });
+  updateProduct(@Param('id', { schema: idParam }) id: string, @Body({ schema: S.productUpdateSchema }) body: S.ProductUpdate, @Actor(ActorAccessPipe) a: ActorAccess) {
+    requireSalesDictEditor(a);
+    return this.dicts.update('products', id, body);
   }
 
+  @Delete('products/:id')
+  removeProduct(@Param('id', { schema: idParam }) id: string, @Actor(ActorAccessPipe) a: ActorAccess) {
+    requireSalesDictEditor(a);
+    return this.dicts.remove('products', id);
+  }
+}
+
+// ---------- Spravochniklar: umumiy ro'yxat, xarajat kategoriyalari, tender bosqichlari ----------
+@ApiTags('Sales · Spravochniklar')
+@Controller('sales/dictionaries')
+export class SalesDictionariesController {
+  constructor(
+    private readonly prisma: PrismaService,
+    private readonly dicts: SalesDictionariesService,
+  ) {}
+
+  // Faol lid manbalari, rad sabablari, mahsulotlar (+ xarajat kategoriyalari, tender bosqichlari)
+  @Get()
+  async all() {
+    const [active, expenseCategories, tenderStages] = await Promise.all([
+      this.dicts.active(),
+      this.prisma.expenseCategory.findMany({ orderBy: { name: 'asc' } }),
+      this.prisma.tenderStage.findMany({ orderBy: { order: 'asc' } }),
+    ]);
+    return { ...active, expenseCategories, tenderStages };
+  }
+
+  // Xarajat kategoriyalari va tender bosqichlari — keyingi bosqichda alohida endpointlarga o'tadi
   @Post('tender-stages')
   createTenderStage(@Body({ schema: S.tenderStageSchema }) body: z.infer<typeof S.tenderStageSchema>) {
     return this.prisma.tenderStage.create({ data: body });
   }
 
   @Post(':kind')
-  create(@Param('kind', { schema: S.dictKind }) kind: z.infer<typeof S.dictKind>, @Body({ schema: S.dictItemSchema }) body: { name: string }) {
-    return this.model(kind).create({ data: body });
+  create(@Param('kind', { schema: S.dictKind }) _kind: z.infer<typeof S.dictKind>, @Body({ schema: S.dictItemSchema }) body: { name: string }) {
+    return this.prisma.expenseCategory.create({ data: body });
   }
 
   @Patch(':kind/:id')
-  update(@Param('kind', { schema: S.dictKind }) kind: z.infer<typeof S.dictKind>, @Param('id', { schema: idParam }) id: string, @Body({ schema: S.dictItemSchema }) body: { name: string }) {
-    return this.model(kind).update({ where: { id }, data: body });
+  update(@Param('kind', { schema: S.dictKind }) _kind: z.infer<typeof S.dictKind>, @Param('id', { schema: idParam }) id: string, @Body({ schema: S.dictItemSchema }) body: { name: string }) {
+    return this.prisma.expenseCategory.update({ where: { id }, data: body });
   }
 
   @Delete(':kind/:id')
-  remove(@Param('kind', { schema: S.dictKind }) kind: z.infer<typeof S.dictKind>, @Param('id', { schema: idParam }) id: string) {
-    return this.model(kind).delete({ where: { id } });
+  remove(@Param('kind', { schema: S.dictKind }) _kind: z.infer<typeof S.dictKind>, @Param('id', { schema: idParam }) id: string) {
+    return this.prisma.expenseCategory.delete({ where: { id } });
   }
 }
