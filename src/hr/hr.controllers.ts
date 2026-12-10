@@ -1,12 +1,15 @@
-import { BadRequestException, Body, Controller, Delete, Get, Param, Patch, Post, Query, UploadedFile, UseInterceptors } from '@nestjs/common';
+import { BadRequestException, Body, Controller, Delete, Get, HttpCode, Param, Patch, Post, Query, UploadedFile, UseInterceptors } from '@nestjs/common';
 import { FileInterceptor } from '@nestjs/platform-express';
 import { ApiTags } from '@nestjs/swagger';
 import { z } from 'zod';
+import { type ActorAccess, ActorAccessPipe, requireAdmin } from '../common/access.js';
 import { Actor, requireActor } from '../common/actor.js';
 import { empIdParam, idParam } from '../common/zod.js';
-import { EventsService } from './events.service.js';
+import type { EventType } from '../generated/prisma/enums.js';
+import { eventFileUpload, EventsService, type UploadedDoc } from './events.service.js';
 import * as H from './hr.schemas.js';
 import { RecruitingService } from './recruiting.service.js';
+import { HrSettingsService } from './settings.service.js';
 import { photoUpload, StaffService, type UploadedImage } from './staff.service.js';
 import { WorkforceService } from './workforce.service.js';
 
@@ -115,28 +118,43 @@ export class RecruitingController {
   constructor(private readonly rec: RecruitingService) {}
 
   @Get('vacancies')
-  vacancies(@Query({ schema: H.vacancyListQuery }) q: I<typeof H.vacancyListQuery>) {
-    return this.rec.vacancies(q);
+  vacancies(@Query({ schema: H.vacancyListQuery }) q: I<typeof H.vacancyListQuery>, @Actor(ActorAccessPipe) a: ActorAccess) {
+    return this.rec.vacancies(q, a);
   }
 
   @Get('vacancies/:id')
-  vacancy(@Param('id', { schema: idParam }) id: string) {
-    return this.rec.vacancy(id);
+  vacancy(@Param('id', { schema: idParam }) id: string, @Actor(ActorAccessPipe) a: ActorAccess) {
+    return this.rec.vacancy(id, a);
   }
 
   @Post('vacancies')
-  createVacancy(@Body({ schema: H.createVacancySchema }) body: H.CreateVacancy, @Actor() actor: string | null) {
-    return this.rec.createVacancy(body, requireActor(actor));
+  createVacancy(@Body({ schema: H.createVacancySchema }) body: H.CreateVacancy, @Actor(ActorAccessPipe) a: ActorAccess) {
+    return this.rec.createVacancy(body, a);
   }
 
   @Patch('vacancies/:id')
-  updateVacancy(@Param('id', { schema: idParam }) id: string, @Body({ schema: H.updateVacancySchema }) body: I<typeof H.updateVacancySchema>) {
-    return this.rec.updateVacancy(id, body);
+  updateVacancy(
+    @Param('id', { schema: idParam }) id: string,
+    @Body({ schema: H.updateVacancySchema }) body: I<typeof H.updateVacancySchema>,
+    @Actor(ActorAccessPipe) a: ActorAccess,
+  ) {
+    return this.rec.updateVacancy(id, body, a);
   }
 
   @Post('vacancies/:id/status')
-  vacancyStatus(@Param('id', { schema: idParam }) id: string, @Body({ schema: H.vacancyStatusSchema }) body: I<typeof H.vacancyStatusSchema>) {
-    return this.rec.setVacancyStatus(id, body);
+  vacancyStatus(
+    @Param('id', { schema: idParam }) id: string,
+    @Body({ schema: H.vacancyStatusSchema }) body: I<typeof H.vacancyStatusSchema>,
+    @Actor(ActorAccessPipe) a: ActorAccess,
+  ) {
+    return this.rec.setVacancyStatus(id, body, a);
+  }
+
+  // Chegara yoki mustHave o'zgargach ochiq arizalarni qayta baholash (AI-05 navbati)
+  @Post('vacancies/:id/rescore')
+  @HttpCode(202)
+  rescore(@Param('id', { schema: idParam }) id: string, @Actor(ActorAccessPipe) a: ActorAccess) {
+    return this.rec.rescore(id, a);
   }
 
   @Get('candidates')
@@ -192,33 +210,57 @@ export class EventsController {
   constructor(private readonly ev: EventsService) {}
 
   @Get('events')
-  events(@Query({ schema: H.eventListQuery }) q: I<typeof H.eventListQuery>) {
-    return this.ev.events(q);
+  events(@Query({ schema: H.eventListQuery }) q: I<typeof H.eventListQuery>, @Actor(ActorAccessPipe) a: ActorAccess) {
+    return this.ev.events(q, a);
   }
 
   @Get('events/:id')
-  event(@Param('id', { schema: idParam }) id: string) {
-    return this.ev.event(id);
+  event(@Param('id', { schema: idParam }) id: string, @Actor(ActorAccessPipe) a: ActorAccess) {
+    return this.ev.event(id, a);
   }
 
   @Post('events')
-  createEvent(@Body({ schema: H.createEventSchema }) body: H.CreateEvent) {
-    return this.ev.createEvent(body);
+  createEvent(@Body({ schema: H.createEventSchema }) body: H.CreateEvent, @Actor(ActorAccessPipe) a: ActorAccess) {
+    return this.ev.createEvent(body, a);
+  }
+
+  @Patch('events/:id')
+  updateEvent(@Param('id', { schema: idParam }) id: string, @Body({ schema: H.updateEventSchema }) body: H.UpdateEvent, @Actor(ActorAccessPipe) a: ActorAccess) {
+    return this.ev.updateEvent(id, body, a);
+  }
+
+  @Post('events/:id/submit')
+  @HttpCode(200)
+  submit(@Param('id', { schema: idParam }) id: string, @Actor(ActorAccessPipe) a: ActorAccess) {
+    return this.ev.submit(id, a);
   }
 
   @Post('events/:id/approve')
-  approve(@Param('id', { schema: idParam }) id: string) {
-    return this.ev.approve(id);
+  approve(@Param('id', { schema: idParam }) id: string, @Actor(ActorAccessPipe) a: ActorAccess) {
+    return this.ev.approve(id, a);
   }
 
   @Post('events/:id/reject')
-  reject(@Param('id', { schema: idParam }) id: string, @Body({ schema: H.rejectSchema }) body: I<typeof H.rejectSchema>) {
-    return this.ev.reject(id, body.reason);
+  reject(@Param('id', { schema: idParam }) id: string, @Body({ schema: H.rejectSchema }) body: I<typeof H.rejectSchema>, @Actor(ActorAccessPipe) a: ActorAccess) {
+    return this.ev.reject(id, body.reason, a);
   }
 
   @Post('events/:id/cancel')
-  cancel(@Param('id', { schema: idParam }) id: string) {
-    return this.ev.cancel(id);
+  cancel(@Param('id', { schema: idParam }) id: string, @Actor(ActorAccessPipe) a: ActorAccess) {
+    return this.ev.cancel(id, a);
+  }
+
+  // Fayl: multipart/form-data, maydon "file" (PDF, JPG, PNG; 10 MB gacha)
+  @Post('events/:id/files')
+  @UseInterceptors(FileInterceptor('file', eventFileUpload))
+  uploadEventFile(@Param('id', { schema: idParam }) id: string, @UploadedFile() file: UploadedDoc | undefined, @Actor(ActorAccessPipe) a: ActorAccess) {
+    if (!file) throw new BadRequestException('Fayl yuborilmadi (maydon: file)');
+    return this.ev.addFile(id, file, a);
+  }
+
+  @Delete('events/:id/files/:fileId')
+  removeEventFile(@Param('id', { schema: idParam }) id: string, @Param('fileId', { schema: idParam }) fileId: string, @Actor(ActorAccessPipe) a: ActorAccess) {
+    return this.ev.removeFile(id, fileId, a);
   }
 
   @Get('orders')
@@ -351,5 +393,54 @@ export class WorkforceController {
   @Get('ai-log')
   aiLog() {
     return this.wf.aiLog();
+  }
+}
+
+// ---------- Spravochniklar: rad sabablari, hodisa turlari ----------
+@ApiTags('HR · Spravochniklar')
+@Controller('hr')
+export class HrSettingsController {
+  constructor(private readonly settings: HrSettingsService) {}
+
+  @Get('reject-reasons')
+  rejectReasons(@Query({ schema: H.rejectReasonListQuery }) q: I<typeof H.rejectReasonListQuery>) {
+    return this.settings.rejectReasons(q.active);
+  }
+
+  @Post('reject-reasons')
+  createRejectReason(@Body({ schema: H.rejectReasonSchema }) body: I<typeof H.rejectReasonSchema>, @Actor(ActorAccessPipe) a: ActorAccess) {
+    requireAdmin(a);
+    return this.settings.createRejectReason(body);
+  }
+
+  @Patch('reject-reasons/:id')
+  updateRejectReason(
+    @Param('id', { schema: idParam }) id: string,
+    @Body({ schema: H.updateRejectReasonSchema }) body: I<typeof H.updateRejectReasonSchema>,
+    @Actor(ActorAccessPipe) a: ActorAccess,
+  ) {
+    requireAdmin(a);
+    return this.settings.updateRejectReason(id, body);
+  }
+
+  @Delete('reject-reasons/:id')
+  removeRejectReason(@Param('id', { schema: idParam }) id: string, @Actor(ActorAccessPipe) a: ActorAccess) {
+    requireAdmin(a);
+    return this.settings.removeRejectReason(id);
+  }
+
+  @Get('event-types')
+  eventTypes(@Query({ schema: H.eventTypeListQuery }) q: I<typeof H.eventTypeListQuery>) {
+    return this.settings.eventTypes(q.active);
+  }
+
+  @Patch('event-types/:type')
+  updateEventType(
+    @Param('type', { schema: H.eventTypeParam }) type: EventType,
+    @Body({ schema: H.updateEventTypeSchema }) body: I<typeof H.updateEventTypeSchema>,
+    @Actor(ActorAccessPipe) a: ActorAccess,
+  ) {
+    requireAdmin(a);
+    return this.settings.updateEventType(type, body);
   }
 }

@@ -93,7 +93,12 @@ model Employee {
   salaryHistory      SalaryHistory[]
   requestedVacancies Vacancy[]           @relation("VacancyRequester")
   interviews         Interview[]         @relation("InterviewParticipants")
-  events             Event[]
+  events             Event[]             @relation("EventEmployee")
+  createdEvents      Event[]             @relation("EventCreator")
+  approvedL1Events   Event[]             @relation("EventApproverL1")
+  approvedL2Events   Event[]             @relation("EventApproverL2")
+  rejectedEvents     Event[]             @relation("EventRejecter")
+  eventFiles         EventFile[]
   orders             Order[]             @relation("OrderEmployee")
   signedOrders       Order[]             @relation("OrderSigner")
   hrReports          Report[]
@@ -147,8 +152,12 @@ model CandidateSource {
 }
 
 model RejectReason {
-  id   String @id @default(cuid())
-  name String @unique
+  id        String   @id @default(cuid())
+  name      String   @unique
+  isActive  Boolean  @default(true)
+  sortOrder Int      @default(0)
+  createdAt DateTime @default(now())
+  updatedAt DateTime @default(now()) @updatedAt
 }
 
 enum VacancyStatus {
@@ -179,6 +188,7 @@ model Vacancy {
   lang          String?
   postText      String?
   reason        String?
+  closeNote     String? // rad etish / yopish sababi
   applications  Application[]
   createdAt     DateTime      @default(now())
   updatedAt     DateTime      @updatedAt
@@ -214,21 +224,22 @@ enum ApplicationStatus {
 }
 
 model Application {
-  id           String            @id @default(cuid())
-  candidateId  String
-  candidate    Candidate         @relation(fields: [candidateId], references: [id], onDelete: Cascade)
-  vacancyId    String
-  vacancy      Vacancy           @relation(fields: [vacancyId], references: [id], onDelete: Cascade)
-  sourceId     String?
-  source       CandidateSource?  @relation(fields: [sourceId], references: [id], onDelete: SetNull)
-  status       ApplicationStatus @default(new)
-  score        Int?
-  summary      String?
-  matched      String[]
-  missing      String[]
-  rejectReason String?
-  interviews   Interview[]
-  createdAt    DateTime          @default(now()) @db.Date
+  id            String            @id @default(cuid())
+  candidateId   String
+  candidate     Candidate         @relation(fields: [candidateId], references: [id], onDelete: Cascade)
+  vacancyId     String
+  vacancy       Vacancy           @relation(fields: [vacancyId], references: [id], onDelete: Cascade)
+  sourceId      String?
+  source        CandidateSource?  @relation(fields: [sourceId], references: [id], onDelete: SetNull)
+  status        ApplicationStatus @default(new)
+  score         Int?
+  summary       String?
+  matched       String[]
+  missing       String[]
+  rejectReason  String? // sabab nomining nusxasi (snapshot)
+  rejectComment String?
+  interviews    Interview[]
+  createdAt     DateTime          @default(now()) @db.Date
 
   @@unique([candidateId, vacancyId])
 }
@@ -287,7 +298,7 @@ enum EventStatus {
 model Event {
   id           String      @id @default(cuid())
   employeeId   String      @db.Uuid
-  employee     Employee    @relation(fields: [employeeId], references: [id], onDelete: Cascade)
+  employee     Employee    @relation("EventEmployee", fields: [employeeId], references: [id], onDelete: Cascade)
   type         EventType
   start        DateTime    @db.Date
   end          DateTime    @db.Date
@@ -298,12 +309,65 @@ model Event {
   cost         BigInt?
   status       EventStatus @default(submitted)
   rejectReason String?
-  order        Order?
-  reports      Report[]
-  createdAt    DateTime    @default(now())
-  updatedAt    DateTime    @updatedAt
+  title        String? // trening nomi
+
+  createdById    String?   @db.Uuid
+  createdBy      Employee? @relation("EventCreator", fields: [createdById], references: [id], onDelete: SetNull)
+  approvedL1ById String?   @db.Uuid
+  approvedL1By   Employee? @relation("EventApproverL1", fields: [approvedL1ById], references: [id], onDelete: SetNull)
+  approvedL1At   DateTime?
+  approvedL2ById String?   @db.Uuid
+  approvedL2By   Employee? @relation("EventApproverL2", fields: [approvedL2ById], references: [id], onDelete: SetNull)
+  approvedL2At   DateTime?
+  rejectedById   String?   @db.Uuid
+  rejectedBy     Employee? @relation("EventRejecter", fields: [rejectedById], references: [id], onDelete: SetNull)
+  rejectedAt     DateTime?
+
+  order     Order?
+  reports   Report[]
+  files     EventFile[]
+  createdAt DateTime    @default(now())
+  updatedAt DateTime    @updatedAt
 
   @@index([employeeId, start])
+}
+
+// Hodisa fayllari: kasallik varaqasi, chiptalar, cheklar — /uploads/events/...
+model EventFile {
+  id           String   @id @default(cuid())
+  eventId      String
+  event        Event    @relation(fields: [eventId], references: [id], onDelete: Cascade)
+  name         String
+  url          String
+  size         Int
+  uploadedById String   @db.Uuid
+  uploadedBy   Employee @relation(fields: [uploadedById], references: [id])
+  createdAt    DateTime @default(now())
+
+  @@index([eventId])
+}
+
+enum ApproverKind {
+  head // bo'lim boshlig'i
+  hr // HR mas'ul
+  ceo // rahbar
+}
+
+// Hodisa turi sozlamalari (EventType enum ustidan) — admin tahrirlaydi
+model EventTypeConfig {
+  type          EventType     @id
+  name          String
+  code          String        @unique // tabel/taqvim belgisi
+  color         String
+  l1Approver    ApproverKind
+  l2Approver    ApproverKind? // null → 2-tasdiq yo'q
+  orderRequired Boolean
+  reportDays    Int? // null → hisobot kerak emas
+  docsNote      String?
+  docsRequired  Boolean       @default(false) // true → yopishdan oldin fayl majburiy
+  allowBackdate Boolean       @default(false) // true → o'tgan sana bilan yaratish mumkin
+  isActive      Boolean       @default(true)
+  updatedAt     DateTime      @updatedAt
 }
 
 enum OrderType {

@@ -1,4 +1,5 @@
 import { Module } from '@nestjs/common';
+import { ScheduleModule } from '@nestjs/schedule';
 import { AdminModule } from './admin/admin.module.js';
 import { AppController } from './app.controller.js';
 import { HrModule } from './hr/hr.module.js';
@@ -6,7 +7,7 @@ import { PrismaModule } from './prisma/prisma.module.js';
 import { SalesModule } from './sales/sales.module.js';
 
 @Module({
-  imports: [PrismaModule, AdminModule, HrModule, SalesModule],
+  imports: [ScheduleModule.forRoot(), PrismaModule, AdminModule, HrModule, SalesModule],
   controllers: [AppController],
 })
 export class AppModule {}

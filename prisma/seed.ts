@@ -10,6 +10,7 @@ import * as H from '../../src/mock/hr.js';
 import * as S from '../../src/mock/sales.js';
 // @ts-ignore
 import * as R from '../../src/mock/roles.js';
+import { EVENT_FLOW } from '../src/hr/event-types.js';
 
 const prisma = new PrismaClient({
   adapter: new PrismaPg({ connectionString: process.env.DATABASE_URL }),
@@ -96,7 +97,8 @@ async function seedHr() {
   });
 
   await prisma.candidateSource.createMany({ data: H.sources });
-  await prisma.rejectReason.createMany({ data: H.rejectReasons.map((name: string) => ({ name })) });
+  await prisma.rejectReason.createMany({ data: H.rejectReasons.map((name: string, i: number) => ({ name, sortOrder: i })) });
+  await prisma.eventTypeConfig.createMany({ data: Object.entries(EVENT_FLOW).map(([type, c]) => ({ type: type as any, ...c })) });
 
   await prisma.vacancy.createMany({
     data: H.vacancies.map((v: any) => ({

@@ -53,9 +53,16 @@ export const salaryChangeSchema = z.object({
 export const dismissSchema = z.object({ date: zDate, reason: zText });
 
 // ---------- Rekrutment ----------
-export const vacancyListQuery = z.object({ status: z.enum(['requested', 'open', 'paused', 'closed']).optional(), departmentId: zId.optional() });
-export const createVacancySchema = z.object({
-  title: zText,
+export const vacancyListQuery = z.object({
+  status: z.enum(['requested', 'open', 'paused', 'closed']).optional(),
+  departmentId: zId.optional(),
+  from: zDate.optional(), // openedAt >= from
+  to: zDate.optional(), // openedAt <= to
+});
+const salaryRange = (v: { salaryMin?: bigint; salaryMax?: bigint }) => v.salaryMin == null || v.salaryMax == null || v.salaryMin <= v.salaryMax;
+const salaryRangeError = { message: 'Maosh min max dan katta bo‘lmasin', path: ['salaryMax'] };
+const vacancyBase = z.object({
+  title: zText.optional(), // berilmasa — lavozim nomi
   departmentId: zId,
   positionId: zId,
   threshold: z.number().int().min(0).max(100).default(70),
@@ -68,9 +75,23 @@ export const createVacancySchema = z.object({
   postText: z.string().optional(),
   reason: z.string().optional(),
 });
+export const createVacancySchema = vacancyBase.refine(salaryRange, salaryRangeError);
 export type CreateVacancy = z.infer<typeof createVacancySchema>;
-export const updateVacancySchema = createVacancySchema.partial();
-export const vacancyStatusSchema = z.object({ status: z.enum(['open', 'paused', 'closed']) });
+// PATCH: default'lar qo'llanmasligi uchun asos default'siz
+export const updateVacancySchema = vacancyBase
+  .extend({
+    title: zText,
+    threshold: z.number().int().min(0).max(100),
+    mustHave: z.array(zText),
+    niceToHave: z.array(zText),
+    experience: z.number().int().min(0),
+  })
+  .partial()
+  .refine(salaryRange, salaryRangeError);
+export const vacancyStatusSchema = z.object({
+  status: z.enum(['open', 'paused', 'closed']),
+  note: z.string().trim().max(1000).optional(), // requested → closed bo'lganda majburiy
+});
 
 export const candidateListQuery = z.object({ q: z.string().optional(), reserve: z.stringbool().optional() });
 export const createCandidateSchema = z.object({
@@ -95,7 +116,8 @@ export const updateCandidateSchema = createCandidateSchema.omit({ vacancyId: tru
 export const createApplicationSchema = z.object({ candidateId: zId, vacancyId: zId, sourceId: zId.optional() });
 export const applicationStatusSchema = z.object({
   status: z.enum(['new', 'scored', 'shortlisted', 'interview', 'offer', 'hired', 'reserve']),
-  rejectReason: z.string().optional(),
+  rejectReason: z.string().trim().optional(), // faol RejectReason.name
+  rejectComment: z.string().max(1000).optional(),
   score: z.number().int().min(0).max(100).optional(),
   summary: z.string().optional(),
 });
@@ -108,6 +130,7 @@ const orderType = z.enum(['hire', 'dismiss', 'salary', 'training', 'trip', 'vaca
 
 export const eventListQuery = z.object({
   employeeId: zEmpId.optional(),
+  departmentId: zId.optional(),
   type: eventType.optional(),
   // Bir nechta holat vergul bilan: ?status=submitted,approved_l1
   status: z
@@ -117,22 +140,60 @@ export const eventListQuery = z.object({
     .optional(),
   from: zDate.optional(),
   to: zDate.optional(),
+  pendingMine: z.stringbool().optional(), // faqat actor hozir tasdiqlashi kerak bo'lganlar
 });
-export const createEventSchema = z
-  .object({
+const endAfterStart = (e: { start?: Date; end?: Date }) => !e.start || !e.end || e.end >= e.start;
+const endAfterStartError = { message: 'Tugash sanasi boshlanishdan oldin bo‘lmasin', path: ['end'] };
+const eventFields = z.object({
+  start: zDate,
+  end: zDate.optional(), // day_off / sick uchun ixtiyoriy → end = start
+  title: z.string().trim().optional(),
+  place: z.string().trim().optional(),
+  purpose: z.string().trim().optional(),
+  organizer: z.string().trim().optional(),
+  cost: zMoney.optional(),
+});
+export const createEventSchema = eventFields
+  .extend({
     employeeId: zEmpId,
     type: eventType,
-    start: zDate,
-    end: zDate,
-    days: z.number().int().positive().optional(),
-    place: z.string().optional(),
-    purpose: z.string().optional(),
-    organizer: z.string().optional(),
-    cost: zMoney.optional(),
+    draft: z.boolean().default(false), // "Qoralama saqlash" → status = draft
   })
-  .refine((e) => e.end >= e.start, { message: 'Tugash sanasi boshlanishdan oldin bo‘lmasin', path: ['end'] });
+  .refine(endAfterStart, endAfterStartError);
 export type CreateEvent = z.infer<typeof createEventSchema>;
+export const updateEventSchema = eventFields.partial().refine(endAfterStart, endAfterStartError);
+export type UpdateEvent = z.infer<typeof updateEventSchema>;
 export const rejectSchema = z.object({ reason: zText });
+
+// ---------- Rad sabablari ----------
+export const rejectReasonListQuery = z.object({ active: z.stringbool().optional() });
+const rejectReasonBase = z.object({
+  name: zText.max(120),
+  isActive: z.boolean(),
+  sortOrder: z.number().int().min(0),
+});
+export const rejectReasonSchema = rejectReasonBase.partial({ isActive: true, sortOrder: true });
+export const updateRejectReasonSchema = rejectReasonBase.partial();
+
+// ---------- Hodisa turlari ----------
+const approverKind = z.enum(['head', 'hr', 'ceo']);
+export const eventTypeListQuery = z.object({ active: z.stringbool().optional() });
+export const eventTypeParam = eventType;
+export const updateEventTypeSchema = z
+  .object({
+    name: zText,
+    code: zText.max(3),
+    color: zText,
+    l1Approver: approverKind,
+    l2Approver: approverKind.nullable(),
+    orderRequired: z.boolean(),
+    reportDays: z.number().int().min(1).max(60).nullable(),
+    docsNote: z.string().nullable(),
+    docsRequired: z.boolean(),
+    allowBackdate: z.boolean(),
+    isActive: z.boolean(),
+  })
+  .partial();
 
 export const orderListQuery = z.object({ status: z.enum(['draft', 'reviewed', 'signed', 'cancelled']).optional(), type: orderType.optional(), employeeId: zEmpId.optional() });
 export const createOrderSchema = z.object({

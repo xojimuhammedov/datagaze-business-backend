@@ -3,7 +3,6 @@ import { z } from 'zod';
 import { monthRange, today, ymd } from '../common/dates.js';
 import type { TimesheetStatus } from '../generated/prisma/enums.js';
 import { PrismaService } from '../prisma/prisma.service.js';
-import { EVENT_FLOW } from './events.service.js';
 import type { attendanceQuery, checklistListQuery, createChecklistSchema, signalListQuery } from './hr.schemas.js';
 import { empBrief } from './staff.service.js';
 
@@ -101,18 +100,20 @@ export class WorkforceService {
 
   // ---------- Bugungi tasdiqlar (frontend pendingApprovals o'rniga — bazadan hisoblanadi) ----------
   async approvals() {
-    const [events, orders, vacancies, sheets] = await Promise.all([
+    const [events, orders, vacancies, sheets, types] = await Promise.all([
       this.prisma.event.findMany({ where: { status: { in: ['submitted', 'approved_l1'] } }, include: { employee: empBrief }, orderBy: { start: 'asc' } }),
       this.prisma.order.findMany({ where: { status: { in: ['draft', 'reviewed'] } }, include: { employee: empBrief }, orderBy: { date: 'asc' } }),
       this.prisma.vacancy.findMany({ where: { status: 'requested' }, include: { requestedBy: empBrief, department: true } }),
       this.prisma.timesheet.findMany({ where: { status: { in: ['draft', 'closed', 'sent'] } }, include: { _count: { select: { rows: true } } } }),
+      this.prisma.eventTypeConfig.findMany({ select: { type: true, name: true } }),
     ]);
+    const typeName = new Map(types.map((t) => [t.type, t.name]));
     return [
       ...events.map((e) => ({
         kind: 'event' as const,
         refId: e.id,
         eventType: e.type,
-        title: `${EVENT_FLOW[e.type].name}${e.place ? ` — ${e.place}` : ''}`,
+        title: `${typeName.get(e.type) ?? e.type}${e.place ? ` — ${e.place}` : ''}`,
         who: e.employee,
         meta: `${ymd(e.start)} – ${ymd(e.end)}, ${e.days} kun${e.cost ? ` · ${Number(e.cost).toLocaleString('ru-RU')} so'm` : ''}`,
         stage: e.status === 'submitted' ? '1-tasdiq' : '2-tasdiq',
@@ -171,11 +172,14 @@ export class WorkforceService {
 
   // ---------- Spravochnik / AI log ----------
   async dictionaries() {
-    const [sources, rejectReasons] = await Promise.all([
+    const [sources, rejectReasons, types] = await Promise.all([
       this.prisma.candidateSource.findMany({ orderBy: { name: 'asc' } }),
-      this.prisma.rejectReason.findMany({ orderBy: { name: 'asc' } }),
+      this.prisma.rejectReason.findMany({ where: { isActive: true }, orderBy: [{ sortOrder: 'asc' }, { name: 'asc' }] }),
+      this.prisma.eventTypeConfig.findMany({ orderBy: { type: 'asc' } }),
     ]);
-    return { sources, rejectReasons, eventTypes: EVENT_FLOW };
+    // eventTypes — avvalgidek tur kaliti bo'yicha obyekt (frontend eventTypes[e.type])
+    const eventTypes = Object.fromEntries(types.map(({ type, updatedAt: _u, ...c }) => [type, { ...c, l2: !!c.l2Approver, order: c.orderRequired }]));
+    return { sources, rejectReasons, eventTypes };
   }
 
   createSource(name: string) {

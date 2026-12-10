@@ -1,5 +1,6 @@
 import { BadRequestException, Injectable, NotFoundException } from '@nestjs/common';
 import { z } from 'zod';
+import { type ActorAccess, forbid, hideSalary, requireCan, stripSalaryInput } from '../common/access.js';
 import { today } from '../common/dates.js';
 import { PrismaService } from '../prisma/prisma.service.js';
 import type {
@@ -28,9 +29,15 @@ export class RecruitingService {
   constructor(private readonly prisma: PrismaService) {}
 
   // ---------- Vakansiyalar ----------
-  async vacancies(q: z.infer<typeof vacancyListQuery>) {
+  async vacancies(q: z.infer<typeof vacancyListQuery>, a: ActorAccess) {
     const rows = await this.prisma.vacancy.findMany({
-      where: { status: q.status, departmentId: q.departmentId },
+      where: {
+        status: q.status,
+        // Bo'lim doirasidagi rol — faqat o'z bo'limi
+        departmentId: a.scope === 'dept' ? a.departmentId : q.departmentId,
+        // Davr berilsa hali ochilmagan (openedAt = null) vakansiyalar chiqmaydi
+        openedAt: q.from || q.to ? { gte: q.from, lte: q.to } : undefined,
+      },
       include: {
         department: { select: { id: true, name: true } },
         position: { select: { id: true, name: true } },
@@ -40,7 +47,7 @@ export class RecruitingService {
       orderBy: [{ status: 'asc' }, { openedAt: 'desc' }],
     });
     return rows.map(({ applications, ...v }) => ({
-      ...v,
+      ...hideSalary(a, v),
       stats: {
         total: applications.length,
         aboveThreshold: applications.filter((a) => (a.score ?? 0) >= v.threshold).length,
@@ -49,7 +56,7 @@ export class RecruitingService {
     }));
   }
 
-  async vacancy(id: string) {
+  async vacancy(id: string, a: ActorAccess) {
     const v = await this.prisma.vacancy.findUnique({
       where: { id },
       include: {
@@ -60,30 +67,74 @@ export class RecruitingService {
       },
     });
     if (!v) throw new NotFoundException('Vakansiya topilmadi');
-    return v;
+    if (a.scope === 'dept' && v.departmentId !== a.departmentId) forbid();
+    return hideSalary(a, v);
   }
 
-  createVacancy(dto: CreateVacancy, actor: string) {
-    return this.prisma.vacancy.create({ data: { ...dto, status: 'requested', requestedById: actor } });
+  // Lavozim tanlangan bo'limga tegishli bo'lishi kerak; nom kerak bo'lsa qaytaradi
+  private async positionIn(departmentId: string, positionId: string) {
+    const p = await this.prisma.position.findUnique({ where: { id: positionId }, select: { name: true, departmentId: true } });
+    if (!p || p.departmentId !== departmentId) throw new BadRequestException('Lavozim tanlangan bo‘limga tegishli emas');
+    return p;
   }
 
-  updateVacancy(id: string, dto: z.infer<typeof updateVacancySchema>) {
-    return this.prisma.vacancy.update({ where: { id }, data: dto });
+  async createVacancy(dto: CreateVacancy, a: ActorAccess) {
+    requireCan(a, 'requestVacancy');
+    if (a.scope === 'dept' && dto.departmentId !== a.departmentId) forbid();
+    const pos = await this.positionIn(dto.departmentId, dto.positionId);
+    const data = stripSalaryInput(a, dto);
+    const v = await this.prisma.vacancy.create({ data: { ...data, title: dto.title ?? pos.name, status: 'requested', requestedById: a.id } });
+    return hideSalary(a, v);
   }
 
-  async setVacancyStatus(id: string, { status }: z.infer<typeof vacancyStatusSchema>) {
+  async updateVacancy(id: string, dto: z.infer<typeof updateVacancySchema>, a: ActorAccess) {
+    requireCan(a, 'manageVacancy');
+    if (dto.departmentId || dto.positionId) {
+      const v = await this.prisma.vacancy.findUniqueOrThrow({ where: { id }, select: { departmentId: true, positionId: true } });
+      await this.positionIn(dto.departmentId ?? v.departmentId, dto.positionId ?? v.positionId);
+    }
+    const data = stripSalaryInput(a, dto);
+    const min = 'salaryMin' in data ? data.salaryMin : undefined;
+    const max = 'salaryMax' in data ? data.salaryMax : undefined;
+    if (min != null || max != null) {
+      const cur = await this.prisma.vacancy.findUniqueOrThrow({ where: { id }, select: { salaryMin: true, salaryMax: true } });
+      const lo = min ?? cur.salaryMin;
+      const hi = max ?? cur.salaryMax;
+      if (lo != null && hi != null && lo > hi) throw new BadRequestException('Maosh min max dan katta bo‘lmasin');
+    }
+    return hideSalary(a, await this.prisma.vacancy.update({ where: { id }, data }));
+  }
+
+  async setVacancyStatus(id: string, { status, note }: z.infer<typeof vacancyStatusSchema>, a: ActorAccess) {
+    requireCan(a, 'manageVacancy');
     const v = await this.prisma.vacancy.findUniqueOrThrow({ where: { id } });
     const allowed: Record<string, string[]> = { requested: ['open', 'closed'], open: ['paused', 'closed'], paused: ['open', 'closed'], closed: ['open'] };
     if (!allowed[v.status].includes(status)) throw new BadRequestException(`${v.status} → ${status} o'tish mumkin emas`);
-    return this.prisma.vacancy.update({
+    if (v.status === 'requested' && status === 'closed' && !note) throw new BadRequestException('Rad etish sababi majburiy');
+    const updated = await this.prisma.vacancy.update({
       where: { id },
       data: {
         status,
+        ...(status === 'closed' ? { closeNote: note ?? null } : {}),
+        ...(status === 'open' ? { closeNote: null } : {}),
         ...(status === 'open' && !v.openedAt ? { openedAt: today() } : {}),
         ...(status === 'open' && v.status === 'closed' ? { closedAt: null } : {}),
         ...(status === 'closed' ? { closedAt: today() } : {}),
       },
     });
+    return hideSalary(a, updated);
+  }
+
+  // AI-05 hozircha yo'q: ochiq arizalar navbatga qo'yiladi va AiLog'ga yoziladi
+  async rescore(id: string, a: ActorAccess) {
+    requireCan(a, 'manageVacancy');
+    const v = await this.prisma.vacancy.findUnique({ where: { id }, select: { id: true, title: true } });
+    if (!v) throw new NotFoundException('Vakansiya topilmadi');
+    const queued = await this.prisma.application.count({ where: { vacancyId: id, status: { in: ['new', 'scored', 'shortlisted'] } } });
+    await this.prisma.aiLog.create({
+      data: { at: new Date(), action: 'rescore', entity: `vacancy:${id}`, model: 'queued', tokens: 0, cost: 0, status: 'ok', by: a.id },
+    });
+    return { queued };
   }
 
   // ---------- Nomzodlar ----------
@@ -125,13 +176,18 @@ export class RecruitingService {
   }
 
   async setApplicationStatus(id: string, dto: z.infer<typeof applicationStatusSchema>) {
-    if (dto.status === 'reserve' && !dto.rejectReason) throw new BadRequestException('Rezervga o‘tkazishda sabab majburiy');
+    if (dto.status === 'reserve') {
+      if (!dto.rejectReason) throw new BadRequestException('Rezervga o‘tkazishda sabab majburiy');
+      const r = await this.prisma.rejectReason.findFirst({ where: { name: dto.rejectReason, isActive: true }, select: { id: true } });
+      if (!r) throw new BadRequestException('Rad etish sababi spravochnikda yo‘q yoki faol emas');
+    }
     return this.prisma.$transaction(async (tx) => {
       const app = await tx.application.update({
         where: { id },
         data: {
           status: dto.status,
           rejectReason: dto.status === 'reserve' ? dto.rejectReason : null,
+          rejectComment: dto.status === 'reserve' ? (dto.rejectComment ?? null) : null,
           ...(dto.score != null ? { score: dto.score } : {}),
           ...(dto.summary ? { summary: dto.summary } : {}),
         },
