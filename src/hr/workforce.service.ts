@@ -6,6 +6,7 @@ import { claimed } from '../common/transition.js';
 import type { TimesheetStatus } from '../generated/prisma/enums.js';
 import { PrismaService } from '../prisma/prisma.service.js';
 import type { attendanceQuery, checklistListQuery, createChecklistSchema, signalListQuery } from './hr.schemas.js';
+import { EventsService } from './events.service.js';
 import { empBrief, empNoSalary } from './staff.service.js';
 
 // Tabel: HR tayyorlaydi (draft→closed) → rahbar tasdiqlaydi (closed→sent) → Finance qabul qiladi yoki qaytaradi
@@ -31,6 +32,14 @@ export function canMoveTimesheet(a: Pick<ActorAccess, 'can'>, from: TimesheetSta
   return !!step && (a.can.timesheet === step || a.can.timesheet === 'all');
 }
 
+// Tabel shu holatda kimni kutadi (approvals): returned — HR qayta tayyorlaydi
+const TIMESHEET_WAITS: Partial<Record<TimesheetStatus, { step: 'prepare' | 'approve' | 'accept'; stage: string }>> = {
+  draft: { step: 'prepare', stage: 'Tayyorlash' },
+  closed: { step: 'approve', stage: 'Tasdiq' },
+  sent: { step: 'accept', stage: 'Finance qabuli' },
+  returned: { step: 'prepare', stage: 'Qayta tayyorlash' },
+};
+
 // Cheklistni yuritish: xodim qo'shuvchi (HR) yoki to'liq admin
 const requireChecklistEditor = (a: ActorAccess) => {
   if (!a.can.addEmployee && !isAdmin(a)) forbid();
@@ -38,7 +47,10 @@ const requireChecklistEditor = (a: ActorAccess) => {
 
 @Injectable()
 export class WorkforceService {
-  constructor(private readonly prisma: PrismaService) {}
+  constructor(
+    private readonly prisma: PrismaService,
+    private readonly events: EventsService,
+  ) {}
 
   // Bo'lim doirasi: xodimning bo'limi bo'yicha (scope: 'dept')
   private scopeWhere(a: ActorAccess) {
@@ -147,24 +159,35 @@ export class WorkforceService {
   }
 
   // ---------- Bugungi tasdiqlar (frontend pendingApprovals o'rniga — bazadan hisoblanadi) ----------
-  async approvals() {
+  // Bugungi ishlar: faqat shu actor hozir bajarishi kerak bo'lganlar (spec Q17). Bo'lim doirasi amal qiladi.
+  async approvals(a: ActorAccess) {
+    const dept = deptScope(a);
+    const sheetSteps = Object.entries(TIMESHEET_WAITS)
+      .filter(([, w]) => a.can.timesheet === 'all' || a.can.timesheet === w.step)
+      .map(([status]) => status as TimesheetStatus);
+    const orderStatuses = [...(a.can.editOrder || a.can.signOrder ? ['draft' as const] : []), ...(a.can.signOrder ? ['reviewed' as const] : [])];
     const [events, orders, vacancies, sheets, types] = await Promise.all([
-      this.prisma.event.findMany({ where: { status: { in: ['submitted', 'approved_l1'] } }, include: { employee: empBrief }, orderBy: { start: 'asc' } }),
-      this.prisma.order.findMany({ where: { status: { in: ['draft', 'reviewed'] } }, include: { employee: empBrief }, orderBy: { date: 'asc' } }),
-      this.prisma.vacancy.findMany({ where: { status: 'requested' }, include: { requestedBy: empBrief, department: true } }),
-      this.prisma.timesheet.findMany({ where: { status: { in: ['draft', 'closed', 'sent'] } }, include: { _count: { select: { rows: true } } } }),
-      this.prisma.eventTypeConfig.findMany({ select: { type: true, name: true } }),
+      this.events.events({ pendingMine: true }, a),
+      orderStatuses.length
+        ? this.prisma.order.findMany({ where: { status: { in: orderStatuses }, ...this.scopeWhere(a) }, include: { employee: empBrief }, orderBy: { date: 'asc' } })
+        : [],
+      a.can.manageVacancy
+        ? this.prisma.vacancy.findMany({ where: { status: 'requested', departmentId: dept }, include: { requestedBy: empBrief, department: true } })
+        : [],
+      sheetSteps.length ? this.prisma.timesheet.findMany({ where: { status: { in: sheetSteps } }, include: { _count: { select: { rows: true } } } }) : [],
+      this.prisma.eventTypeConfig.findMany({ select: { type: true, name: true, l2Approver: true } }),
     ]);
-    const typeName = new Map(types.map((t) => [t.type, t.name]));
+    const typeOf = new Map(types.map((t) => [t.type, t]));
     return [
-      ...events.map((e) => ({
+      ...[...events].reverse().map((e) => ({
         kind: 'event' as const,
         refId: e.id,
         eventType: e.type,
-        title: `${typeName.get(e.type) ?? e.type}${e.place ? ` — ${e.place}` : ''}`,
-        who: e.employee,
+        title: `${typeOf.get(e.type)?.name ?? e.type}${e.place ? ` — ${e.place}` : ''}`,
+        who: { id: e.employee.id, fullName: e.employee.fullName },
         meta: `${ymd(e.start)} – ${ymd(e.end)}, ${e.days} kun${e.cost ? ` · ${Number(e.cost).toLocaleString('ru-RU')} so'm` : ''}`,
-        stage: e.status === 'submitted' ? '1-tasdiq' : '2-tasdiq',
+        // 2-tasdiq turdan olib tashlangan bo'lsa ham approved_l1 dagi hodisani Rahbar yakunlaydi — "2-tasdiq" deyilmaydi
+        stage: e.status === 'submitted' ? '1-tasdiq' : typeOf.get(e.type)?.l2Approver ? '2-tasdiq' : 'Yakuniy tasdiq',
       })),
       ...orders.map((o) => ({
         kind: 'order' as const,
@@ -172,7 +195,7 @@ export class WorkforceService {
         title: `Buyruq ${o.number}`,
         who: o.employee,
         meta: o.status === 'draft' ? 'Qoralama' : 'HR tekshirdi',
-        stage: o.status === 'draft' ? 'Tekshiruv' : 'Imzo',
+        stage: a.can.signOrder ? 'Imzo' : 'Tekshiruv',
       })),
       ...vacancies.map((v) => ({
         kind: 'vacancy' as const,
@@ -188,7 +211,7 @@ export class WorkforceService {
         title: `${t.month} oyi tabeli`,
         who: null,
         meta: `${t._count.rows} xodim`,
-        stage: t.status === 'draft' ? 'Tayyorlash' : t.status === 'closed' ? 'Tasdiq' : 'Finance qabuli',
+        stage: TIMESHEET_WAITS[t.status]?.stage ?? t.status,
       })),
     ];
   }
@@ -204,7 +227,7 @@ export class WorkforceService {
       this.prisma.application.count({ where: { status: { in: ['new', 'scored', 'shortlisted', 'interview', 'offer'] }, vacancy: { departmentId: dept } } }),
       this.prisma.event.count({ where: { status: 'active', start: { lte: d }, end: { gte: d }, ...this.scopeWhere(a) } }),
       this.prisma.signal.count({ where: { closedAt: null, ...this.scopeWhere(a) } }),
-      this.approvals(),
+      this.approvals(a),
     ]);
     const count = (s: string) => byStatus.find((x) => x.status === s)?._count._all ?? 0;
     return {

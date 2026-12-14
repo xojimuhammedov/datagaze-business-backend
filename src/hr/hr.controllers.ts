@@ -341,8 +341,8 @@ export class WorkforceController {
   }
 
   @Get('approvals')
-  approvals() {
-    return this.wf.approvals();
+  approvals(@Actor(ActorAccessPipe) a: ActorAccess) {
+    return this.wf.approvals(a);
   }
 
   @Get('signals')
