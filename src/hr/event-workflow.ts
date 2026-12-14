@@ -77,8 +77,9 @@ export function fillsStage(a: Actor, e: Pick<WorkflowEvent, 'employeeId' | 'empl
   return l2; // 1-tasdiq turi Rahbar
 }
 
-export const stageKind = (cfg: Pick<WorkflowConfig, 'l1Approver' | 'l2Approver'>, stage: Stage): ApproverKind | null =>
-  stage === 1 ? cfg.l1Approver : cfg.l2Approver;
+// 2-tasdiq faqat Rahbar. Tur sozlamasidan 2-tasdiq olib tashlangan bo'lsa ham, approved_l1 da turgan hodisalarni Rahbar yakunlaydi.
+export const stageKind = (cfg: Pick<WorkflowConfig, 'l1Approver' | 'l2Approver'>, stage: Stage): ApproverKind =>
+  stage === 1 ? cfg.l1Approver : (cfg.l2Approver ?? 'ceo');
 
 // Hodisa qaysi bosqich tasdig'ini kutmoqda
 export function pendingStage(status: EventStatus): Stage | null {
@@ -92,8 +93,7 @@ export function pendingStage(status: EventStatus): Stage | null {
 export function actions(a: Actor, e: WorkflowEvent, cfg: WorkflowConfig): EventActions {
   const own = isOwnerOrCreator(a, e);
   const stage = pendingStage(e.status);
-  const kind = stage && stageKind(cfg, stage);
-  const decide = !!(stage && kind && fillsStage(a, e, kind, stage));
+  const decide = !!stage && fillsStage(a, e, stageKind(cfg, stage), stage);
   const canEdit = own && (e.status === 'draft' || (e.status === 'submitted' && !e.approvedL1ById));
   const extendable = cfg.allowBackdate && (e.status === 'active' || e.status === 'submitted' || e.status === 'approved_l1');
   return {

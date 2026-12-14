@@ -333,10 +333,7 @@ export class EventsService implements OnApplicationBootstrap {
   private async enter(tx: Tx, e: Activatable & EventRow, cfg: EventTypeConfig, done: 0 | Stage) {
     const ev = wf(e);
     const candidates = await this.approvers(tx);
-    const next = advance(done, e.type, cfg, (s) => {
-      const kind = stageKind(cfg, s);
-      return !!kind && candidates.some((c) => fillsStage(c, ev, kind, s));
-    });
+    const next = advance(done, e.type, cfg, (s) => candidates.some((c) => fillsStage(c, ev, stageKind(cfg, s), s)));
     await tx.event.update({
       where: { id: e.id },
       data: { status: next.status, ...(next.skipped.includes(1) && { l1Skipped: true }), ...(next.skipped.includes(2) && { l2Skipped: true }) },

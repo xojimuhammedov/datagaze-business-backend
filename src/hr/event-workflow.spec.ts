@@ -65,6 +65,12 @@ describe('tasdiqlash va rad etish', () => {
     expect(actions(admin, l1, vacation).canApprove).toBe(false);
   });
 
+  it("2-tasdiq sozlamadan olib tashlangan bo'lsa ham, approved_l1 dagi hodisani Rahbar yakunlaydi", () => {
+    const l1 = ev({ status: 'approved_l1', approvedL1ById: 'head' });
+    expect(actions(ceo, l1, dayOff)).toMatchObject({ canApprove: true, canReject: true });
+    expect(advance(2, 'day_off', dayOff, () => true).status).toBe('active');
+  });
+
   it('yaratuvchi tasdiqlovchi bo‘lsa, o‘zi kiritgan hodisani tasdiqlaydi (Q11)', () => {
     expect(actions(head, ev({ createdById: 'head' }), dayOff).canApprove).toBe(true);
   });
