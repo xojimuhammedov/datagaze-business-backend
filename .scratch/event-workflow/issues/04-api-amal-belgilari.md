@@ -1,6 +1,6 @@
 # API'dagi to'liq amal belgilari; frontenddagi qoidalar nusxasini o'chirish
 
-Status: ready-for-agent
+Status: resolved
 Blocked by: 03
 
 Spec: `../spec.md` (Q16)

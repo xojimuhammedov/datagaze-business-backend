@@ -71,7 +71,9 @@ describe('HR (e2e)', () => {
     const res = await http().get('/api/hr/events').set(as('dilshod')).expect(200);
     expect(res.body.length).toBeGreaterThan(0);
     for (const e of res.body) expect(e.employee.departmentId).toBe('d2');
-    expect(res.body.every((e: { canApprove: unknown }) => typeof e.canApprove === 'boolean')).toBe(true);
+    const flags = ['canEdit', 'canSubmit', 'canCancel', 'canExtend', 'canApprove', 'canReject'];
+    for (const e of res.body) for (const f of flags) expect(typeof e[f]).toBe('boolean');
+    expect(res.body[0].canSee).toBeUndefined();
   });
 
   // ---------- Hodisa oqimi ----------
@@ -128,6 +130,7 @@ describe('HR (e2e)', () => {
     const c = await http().post('/api/hr/events').set(as('otabek')).send({ employeeId: emp('otabek'), type: 'day_off', start: day(7), draft: true }).expect(201);
     created.events.push(c.body.id);
     expect(c.body.status).toBe('draft');
+    expect(c.body).toMatchObject({ canEdit: true, canSubmit: true, canCancel: true, canApprove: false, canReject: false });
     await http().post(`/api/hr/events/${c.body.id}/reject`).set(as('dilshod')).send({ reason: 'X' }).expect(400); // qoralama rad etilmaydi
     await http().post(`/api/hr/events/${c.body.id}/submit`).set(as('otabek')).expect(400);
     await http().patch(`/api/hr/events/${c.body.id}`).set(as('nilufar')).send({ purpose: 'Oilaviy' }).expect(403);

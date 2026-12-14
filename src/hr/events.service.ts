@@ -171,9 +171,10 @@ export class EventsService implements OnApplicationBootstrap {
     return this.view(e, a, await this.typeConfig(e.type));
   }
 
+  // Javobdagi amal belgilari: frontend tugmalarni shularga qarab ko'rsatadi (o'zida qoida nusxasi yo'q)
   private view<T extends EventRow>(e: T, a: ActorAccess, cfg: EventTypeConfig) {
-    const can = actions(a, wf(e), cfg);
-    return { ...e, canApprove: can.canApprove, canReject: can.canReject };
+    const { canSee: _seen, ...can } = actions(a, wf(e), cfg);
+    return { ...e, ...can };
   }
 
   private async detail(id: string, a: ActorAccess, db: Db = this.prisma) {
