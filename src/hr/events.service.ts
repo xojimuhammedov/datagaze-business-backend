@@ -14,6 +14,7 @@ import type {
   cancelOrderSchema,
   CreateEvent,
   createOrderSchema,
+  dismissSchema,
   eventListQuery,
   orderListQuery,
   reportListQuery,
@@ -36,6 +37,7 @@ import {
   stageKind,
   type WorkflowEvent,
 } from './event-workflow.js';
+import { DISMISSABLE, dismissTakesEffect, hireOrderEffect, isWorking, LEAVE_EVENT_TYPES, leaveTransition, NOT_WORKING } from './employee-status.js';
 import { orderActions, orderText } from './order-templates.js';
 import { empBrief, empNoSalary, UPLOADS_DIR } from './staff.service.js';
 
@@ -143,7 +145,44 @@ export class EventsService implements OnApplicationBootstrap {
       data: { status: 'closed' },
     });
     if (due.count || closed.count) this.log.log(`Hodisalar: ${due.count} → report_due, ${closed.count} → closed`);
-    return { reportDue: due.count, closed: closed.count };
+    const staff = await this.refreshEmployeeStatuses(d);
+    return { reportDue: due.count, closed: closed.count, ...staff };
+  }
+
+  // Xodim holatlari (ADR-0002, Q11, Q20): avval bo'shatish (oxirgi ish kuni o'tdi), keyin ta'til / kasallik.
+  // Holat sanalardan qayta hisoblanmaydi — sinov muddati faqat "Sinovdan o'tdi" bilan tugaydi
+  private async refreshEmployeeStatuses(d: Date) {
+    const signed = await this.prisma.order.findMany({
+      where: { type: 'dismiss', status: 'signed', employee: { status: { notIn: [...NOT_WORKING] } } },
+      select: { employeeId: true, date: true },
+    });
+    let dismissed = 0;
+    for (const o of signed.filter((x) => dismissTakesEffect(x.date, d))) {
+      await this.prisma.employee.update({ where: { id: o.employeeId }, data: { status: 'dismissed', dismissedAt: o.date, statusBeforeLeave: null } });
+      dismissed++;
+    }
+    // Bugun faol ta'til / kasallik hodisasi bor xodimlar
+    const leaving = new Set(
+      (
+        await this.prisma.event.findMany({
+          where: { type: { in: [...LEAVE_EVENT_TYPES] }, status: 'active', start: { lte: d }, end: { gte: d } },
+          select: { employeeId: true },
+        })
+      ).map((e) => e.employeeId),
+    );
+    const rows = await this.prisma.employee.findMany({
+      where: { OR: [{ status: 'on_leave' }, { id: { in: [...leaving] }, status: { in: ['active', 'probation'] } }] },
+      select: { id: true, status: true, statusBeforeLeave: true },
+    });
+    let leave = 0;
+    for (const r of rows) {
+      const next = leaveTransition(r, leaving.has(r.id));
+      if (!next) continue;
+      await this.prisma.employee.updateMany({ where: { id: r.id, status: r.status }, data: next });
+      leave++;
+    }
+    if (dismissed || leave) this.log.log(`Xodimlar: ${dismissed} → dismissed, ${leave} ta'til holati o'zgardi`);
+    return { dismissed, leaveChanged: leave };
   }
 
   // ---------- Hodisalar ----------
@@ -210,7 +249,7 @@ export class EventsService implements OnApplicationBootstrap {
   // Tasdiqlay oladigan bo'lishi mumkin bo'lgan xodimlar: ishlayotgan, faol rolli
   private async approvers(db: Db): Promise<ActorAccess[]> {
     const rows = await db.employee.findMany({
-      where: { status: { not: 'dismissed' }, role: { isActive: true } },
+      where: { status: { notIn: [...NOT_WORKING] }, role: { isActive: true } },
       select: { id: true, departmentId: true, status: true, role: true },
     });
     return rows.map(actorFromRow);
@@ -254,7 +293,7 @@ export class EventsService implements OnApplicationBootstrap {
     const emp = await this.prisma.employee.findUnique({ where: { id: dto.employeeId }, select: { departmentId: true, status: true } });
     if (!emp) throw new BadRequestException('Xodim topilmadi');
     if (!inScope(a, { employeeId: dto.employeeId, employeeDeptId: emp.departmentId })) forbid();
-    if (emp.status === 'dismissed') throw new BadRequestException('Ishdan bo‘shatilgan xodimga hodisa yaratib bo‘lmaydi');
+    if (!isWorking(emp.status)) throw new BadRequestException('Ishlamayotgan xodimga hodisa yaratib bo‘lmaydi');
     const cfg = await this.typeConfig(dto.type);
     if (!cfg.isActive) throw new BadRequestException(`"${cfg.name}" turi faol emas`);
     if (!draft) this.requireFields(dto.type, dto);
@@ -481,6 +520,7 @@ export class EventsService implements OnApplicationBootstrap {
 
   async createOrder(dto: z.infer<typeof createOrderSchema>, a: ActorAccess) {
     requireCan(a, 'editOrder');
+    if (dto.type === 'dismiss') throw new BadRequestException("Ishdan bo'shatish buyrug'i xodim sahifasidagi \"Ishdan bo'shatish\" orqali yaratiladi");
     await this.employeeInScope(a, dto.employeeId);
     return this.prisma.$transaction(async (tx) => {
       const text = await this.orderDraft(tx, dto);
@@ -517,7 +557,8 @@ export class EventsService implements OnApplicationBootstrap {
       const signed = await tx.order.findUniqueOrThrow({ where: { id } });
       const ev = o.event;
       if (ev && ev.status === 'order_pending') await this.activate(tx, ev, await this.typeConfig(ev.type, tx));
-      if (o.type === 'dismiss') await tx.employee.update({ where: { id: o.employeeId }, data: { status: 'dismissed', dismissedAt: o.date } });
+      // Ishga qabul: Qabul kutilmoqda → sinov. Bo'shatish holatni darhol o'zgartirmaydi — oxirgi ish kunidan keyin cron (Q11)
+      if (o.type === 'hire') await this.applyHireEffect(tx, o.employeeId, 'signed');
       return signed;
     });
   }
@@ -527,8 +568,61 @@ export class EventsService implements OnApplicationBootstrap {
     const o = await this.orderFor(id, a);
     if (o.status === 'cancelled') throw new BadRequestException('Buyruq allaqachon bekor qilingan');
     if (!orderActions(a, o.status).canCancel) forbid();
-    claimed(await this.prisma.order.updateMany({ where: { id, status: o.status }, data: { status: 'cancelled', replacedBy: dto.replacedBy } }));
-    return this.prisma.order.findUniqueOrThrow({ where: { id } });
+    if (o.type === 'dismiss') {
+      const emp = await this.prisma.employee.findUniqueOrThrow({ where: { id: o.employeeId }, select: { status: true } });
+      if (emp.status === 'dismissed') throw new ConflictException("Xodim allaqachon ishdan bo'shagan — buyruqni bekor qilib bo'lmaydi");
+    }
+    return this.prisma.$transaction(async (tx) => {
+      claimed(await tx.order.updateMany({ where: { id, status: o.status }, data: { status: 'cancelled', replacedBy: dto.replacedBy } }));
+      // Ishga qabul bekor: xodim "Qabul bekor qilindi" (Q36). TODO(07): bog'liq ariza → offer
+      if (o.type === 'hire') await this.applyHireEffect(tx, o.employeeId, 'cancelled');
+      // Bo'shatish bekor: offboarding cheklisti ham bekor (Q11)
+      if (o.type === 'dismiss') await tx.checklist.updateMany({ where: { orderId: id, status: 'in_progress' }, data: { status: 'cancelled' } });
+      return tx.order.findUniqueOrThrow({ where: { id } });
+    });
+  }
+
+  private async applyHireEffect(tx: Tx, employeeId: string, event: 'signed' | 'cancelled') {
+    const e = await tx.employee.findUniqueOrThrow({ where: { id: employeeId }, select: { status: true } });
+    const next = hireOrderEffect(e.status, event);
+    if (next) await tx.employee.update({ where: { id: employeeId }, data: { status: next } });
+  }
+
+  // ---------- Ishdan bo'shatish (ADR-0002) ----------
+  // Holat o'zgarmaydi: buyruq qoralamasi (sana = oxirgi ish kuni) va offboarding cheklisti yaratiladi.
+  // Imzodan keyin, oxirgi ish kuni o'tgach — cron xodimni dismissed qiladi
+  async startDismissal(employeeId: string, dto: z.infer<typeof dismissSchema>, a: ActorAccess) {
+    requireCan(a, 'addEmployee');
+    const e = await this.prisma.employee.findUnique({ where: { id: employeeId }, select: { departmentId: true, status: true, fullName: true } });
+    if (!e) throw new NotFoundException('Xodim topilmadi');
+    requireInScope(a, e.departmentId);
+    if (!DISMISSABLE.includes(e.status)) throw new ConflictException(`${e.fullName} ishlayotgan xodim emas`);
+    return this.prisma.$transaction(async (tx) => {
+      await tx.$queryRaw`SELECT 1 FROM pg_advisory_xact_lock(hashtext(${`dismiss:${employeeId}`}))`;
+      const open = await tx.order.findFirst({ where: { employeeId, type: 'dismiss', status: { in: ['draft', 'reviewed', 'signed'] } }, select: { number: true } });
+      if (open) throw new ConflictException(`Ishdan bo'shatish buyrug'i allaqachon bor: ${open.number}`);
+      const base = { type: 'dismiss' as const, employeeId, date: dto.date };
+      const order = await tx.order.create({ data: { ...base, text: await this.orderDraft(tx, base), number: await this.nextOrderNumber(tx, 'dismiss') } });
+      await tx.checklist.create({
+        data: {
+          employeeId,
+          kind: 'offboarding',
+          lastDay: dto.date,
+          reason: dto.reason,
+          orderId: order.id,
+          items: {
+            create: [
+              { position: 0, title: 'Ariza fayli yuklash', owner: "HR mas'ul" },
+              { position: 1, title: 'Ishlarni topshirish', owner: "Bo'lim boshlig'i" },
+              { position: 2, title: 'Noutbuk va propuskni qaytarish', owner: 'Texnik yordam', due: dto.date },
+              { position: 3, title: 'Akkauntlarni yopish', owner: 'Admin', due: dto.date },
+              { position: 4, title: 'Yakuniy hisob-kitob (Finance)', owner: 'Finance' },
+            ],
+          },
+        },
+      });
+      return order;
+    });
   }
 
   // Raqam "max + 1": shu prefiks uchun tranzaksiya oxirigacha qulf olinadi, parallel tasdiqlar navbat bilan raqam oladi

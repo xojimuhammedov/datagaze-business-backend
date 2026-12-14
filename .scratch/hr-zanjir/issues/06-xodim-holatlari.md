@@ -1,6 +1,6 @@
 # Xodim holatlari: Qabul kutilmoqda, bo'shatish buyruq orqali, on_leave, sinovdan o'tish
 
-Status: ready-for-agent
+Status: resolved
 Blocked by: 03
 
 Spec: `../spec.md` (Q2–Q4, Q9, Q11, Q12, Q19, Q20, Q33). ADR: `docs/adr/0002-xodim-holati-buyruq-bilan-maosh-buyruqsiz.md`
@@ -33,3 +33,26 @@ Frontend (`datagaze-business`):
 - `POST dismiss` dan keyin xodim hali faol, buyruq qoralamasi va cheklist bor. Imzo va oxirgi kun o'tgach — `dismissed`.
 - Faol ta'tildagi xodim ertasi cron'da `on_leave`, ta'til tugagach qaytadi.
 - `pending_hire` xodimning `x-user-id` si bilan so'rov — 403.
+
+## Comments
+
+**2026-12-14: bajarildi (backend + frontend `hr-zanjir`).**
+
+- **Holat qoidalari** sof funksiyalar sifatida `src/hr/employee-status.ts` da, unit testlari bilan: `NOT_WORKING`, `NOT_HIRED`, `leaveTransition`, `hireOrderEffect`, `probationPassTarget`. Xodimlar soni, tasdiqlovchilar, bootstrap, boshliq/rahbar tanlovi va rol hisoblari `dismissed` o'rniga shu ro'yxatlardan foydalanadi.
+- **Qabul kutilmoqda / bekor qilingan** xodim `x-user-id` bilan so'rov yuborsa — 403. `brief` ro'yxatiga tushmaydi, unga hodisa yaratib bo'lmaydi (400). `hire_cancelled` xodimlar ro'yxatida faqat `?status=hire_cancelled` bilan ko'rinadi.
+- **Ishdan bo'shatish** endi `EventsService.startDismissal` da. U bo'shatish buyrug'i qoralamasini va `orderId` bilan bog'langan offboarding cheklistini yaratadi.
+  - Ochiq buyruq bo'lsa ikkinchisi yaratilmaydi (409).
+  - `POST /hr/orders` orqali `dismiss` turini qo'lda yaratib bo'lmaydi (400).
+  - Imzo holatni o'zgartirmaydi: oxirgi ish kuni o'tgach cron `dismissed` qiladi. Buyruq bekor qilinsa, cheklist ham `cancelled`. Xodim allaqachon bo'shagan bo'lsa, buyruqni bekor qilib bo'lmaydi (409).
+- **Ta'til cron'i** `vacation` va `sick` turlariga qaraydi; oldingi holat `statusBeforeLeave` da saqlanadi. `day_off` hisobga olinmaydi.
+- **"Sinovdan o'tdi"** — `POST /employees/:id/probation-pass`. Ta'tildagi sinov xodimiga ham ishlaydi: `statusBeforeLeave` `active` ga o'zgaradi.
+- **Maosh:** qo'lda o'zgartirishda sabab `probation_end` endi qabul qilinmaydi va holatga ta'sir qilmaydi. `note` ixtiyoriy.
+- **Holatni qo'lda o'zgartirish** endi faqat yaratishda (`probation`/`active`). Tahrirlashda `status` maydoni yo'q: holat buyruq, "Sinovdan o'tdi" va cron orqali o'zgaradi.
+- **Frontend:**
+  - `EMPLOYEE_STATUSES` va `isWorking` konstantalari, holat filtri;
+  - "Ishdan bo'shatish" va "Sinovdan o'tdi" dialoglari (`employees/components/StatusDialogs.tsx`);
+  - ochiq bo'shatish buyrug'i haqida ogohlantirish;
+  - maosh tarixida izoh;
+  - tahrirlash formasida holat faqat ko'rinadi.
+
+**Ochiq:** `pending_hire` xodimni hali hech kim yaratmaydi — bu 07-tiket (nomzod → ishga qabul). Bekor qilingan ishga qabulda arizani `offer` ga qaytarish ham 07 da (`cancelOrder` da TODO).

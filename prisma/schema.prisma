@@ -22,6 +22,8 @@ enum EmployeeStatus {
   active
   on_leave
   dismissed
+  pending_hire // Qabul kutilmoqda: ishga qabul buyrug'i imzolanguncha (ADR-0002)
+  hire_cancelled // Qabul bekor qilindi: yakuniy, yozuv tarixda qoladi (Q36)
 }
 
 model Department {
@@ -65,29 +67,30 @@ model Role {
 }
 
 model Employee {
-  id           String         @id @default(uuid()) @db.Uuid
-  fullName     String
-  departmentId String
-  department   Department     @relation("EmployeeDepartment", fields: [departmentId], references: [id])
-  positionId   String
-  position     Position       @relation(fields: [positionId], references: [id])
-  managerId    String?        @db.Uuid
-  manager      Employee?      @relation("Manager", fields: [managerId], references: [id], onDelete: SetNull)
-  reports      Employee[]     @relation("Manager")
-  roleId       String?
-  role         Role?          @relation(fields: [roleId], references: [id], onDelete: SetNull)
-  hiredAt      DateTime       @db.Date
-  probationEnd DateTime?      @db.Date
-  dismissedAt  DateTime?      @db.Date
-  status       EmployeeStatus @default(probation)
-  leaveBalance Int            @default(21)
-  phone        String
-  email        String         @unique
-  birthDate    DateTime?      @db.Date
-  photoUrl     String? // /uploads/employees/<fayl> — POST /api/hr/employees/:id/photo
-  salary       BigInt?
-  createdAt    DateTime       @default(now())
-  updatedAt    DateTime       @updatedAt
+  id                String          @id @default(uuid()) @db.Uuid
+  fullName          String
+  departmentId      String
+  department        Department      @relation("EmployeeDepartment", fields: [departmentId], references: [id])
+  positionId        String
+  position          Position        @relation(fields: [positionId], references: [id])
+  managerId         String?         @db.Uuid
+  manager           Employee?       @relation("Manager", fields: [managerId], references: [id], onDelete: SetNull)
+  reports           Employee[]      @relation("Manager")
+  roleId            String?
+  role              Role?           @relation(fields: [roleId], references: [id], onDelete: SetNull)
+  hiredAt           DateTime        @db.Date
+  probationEnd      DateTime?       @db.Date
+  dismissedAt       DateTime?       @db.Date
+  status            EmployeeStatus  @default(probation)
+  statusBeforeLeave EmployeeStatus? // on_leave dan oldingi holat (cron qaytaradi)
+  leaveBalance      Int             @default(21)
+  phone             String
+  email             String          @unique
+  birthDate         DateTime?       @db.Date
+  photoUrl          String? // /uploads/employees/<fayl> — POST /api/hr/employees/:id/photo
+  salary            BigInt?
+  createdAt         DateTime        @default(now())
+  updatedAt         DateTime        @updatedAt
 
   headOf             Department?         @relation("DepartmentHead")
   salaryHistory      SalaryHistory[]
@@ -137,6 +140,7 @@ model SalaryHistory {
   amount      BigInt
   reason      SalaryReason
   orderNumber String?
+  note        String? // "Sinovdan o'tdi" da maosh o'zgarsa — majburiy (Q20)
   createdAt   DateTime     @default(now())
 
   @@index([employeeId, date])
@@ -405,6 +409,7 @@ model Order {
   event      Event?      @relation(fields: [eventId], references: [id], onDelete: SetNull)
   replacedBy String?
   text       String? // shablondan tuziladi (order-templates.ts), imzodan keyin qulflanadi
+  checklist  Checklist?
   createdAt  DateTime    @default(now())
   updatedAt  DateTime    @updatedAt
 }
@@ -474,6 +479,7 @@ enum ChecklistKind {
 enum ChecklistStatus {
   in_progress
   done
+  cancelled // bo'shatish buyrug'i bekor qilindi
 }
 
 model Checklist {
@@ -484,6 +490,8 @@ model Checklist {
   status     ChecklistStatus @default(in_progress)
   lastDay    DateTime?       @db.Date
   reason     String?
+  orderId    String?         @unique // offboarding — ishdan bo'shatish buyrug'i
+  order      Order?          @relation(fields: [orderId], references: [id], onDelete: SetNull)
   items      ChecklistItem[]
   createdAt  DateTime        @default(now())
 }

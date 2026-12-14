@@ -22,7 +22,10 @@ const requireCandidateEditor = (a: ActorAccess) => requireValue(a, 'candidate', 
 @ApiTags('HR · Xodimlar')
 @Controller('hr')
 export class StaffController {
-  constructor(private readonly staff: StaffService) {}
+  constructor(
+    private readonly staff: StaffService,
+    private readonly ev: EventsService,
+  ) {}
 
   @Get('departments')
   departments(@Query({ schema: H.departmentListQuery }) q: I<typeof H.departmentListQuery>) {
@@ -114,9 +117,20 @@ export class StaffController {
     return this.staff.changeSalary(id, body, a);
   }
 
+  // Holat o'zgarmaydi: bo'shatish buyrug'i qoralamasi + offboarding cheklisti; javob — buyruq (ADR-0002)
   @Post('employees/:id/dismiss')
   dismiss(@Param('id', { schema: empIdParam }) id: string, @Body({ schema: H.dismissSchema }) body: I<typeof H.dismissSchema>, @Actor(SetupActorPipe) a: ActorAccess) {
-    return this.staff.dismiss(id, body, a);
+    return this.ev.startDismissal(id, body, a);
+  }
+
+  // "Sinovdan o'tdi" (Q20, Q33)
+  @Post('employees/:id/probation-pass')
+  probationPass(
+    @Param('id', { schema: empIdParam }) id: string,
+    @Body({ schema: H.probationPassSchema }) body: I<typeof H.probationPassSchema>,
+    @Actor(SetupActorPipe) a: ActorAccess,
+  ) {
+    return this.staff.probationPass(id, body, a);
   }
 }
 

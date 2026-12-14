@@ -1,6 +1,7 @@
 import { ForbiddenException, Injectable, type PipeTransform } from '@nestjs/common';
 import type { RoleCan } from '../admin/permissions.js';
 import { PrismaService } from '../prisma/prisma.service.js';
+import { NOT_HIRED, NOT_WORKING } from '../hr/employee-status.js';
 import { requireActor } from './actor.js';
 
 // Amal bajaruvchi va uning rol ruxsatlari. Qoidalar frontend src/shared/helpers/access.ts bilan bir xil.
@@ -31,7 +32,7 @@ type ActorRow = { id: string; departmentId: string; status: string; role: { isAc
 // Xodim + rol qatoridan ruxsatlar (loadActor va tasdiqlovchilar ro'yxati uchun bir xil qoida)
 export function actorFromRow(e: ActorRow): ActorAccess {
   const role = e.role;
-  if (!role?.isActive || e.status === 'dismissed') return { id: e.id, departmentId: e.departmentId, ...NO_ROLE };
+  if (!role?.isActive || (NOT_WORKING as readonly string[]).includes(e.status)) return { id: e.id, departmentId: e.departmentId, ...NO_ROLE };
   return {
     id: e.id,
     departmentId: e.departmentId,
@@ -45,6 +46,8 @@ export function actorFromRow(e: ActorRow): ActorAccess {
 export async function loadActor(prisma: PrismaService, actorId: string): Promise<ActorAccess> {
   const e = await prisma.employee.findUnique({ where: { id: actorId }, select: { id: true, departmentId: true, status: true, role: true } });
   if (!e) throw new ForbiddenException("x-user-id bo'yicha xodim topilmadi");
+  // Qabul kutilmoqda / qabul bekor qilingan — hali (yoki umuman) xodim emas (ADR-0002)
+  if (NOT_HIRED.includes(e.status)) throw new ForbiddenException('Xodim hali ishga qabul qilinmagan');
   return actorFromRow(e);
 }
 
@@ -57,7 +60,7 @@ export const isFullAdminRole = (r: RoleState) => r.isActive && r.pages.includes(
 // Bazada to'liq admin rolli faol xodim bo'lmasa — tizim hali sozlanmagan (frontend BOOTSTRAP_ROLE bilan bir xil ma'no)
 export async function isBootstrap(prisma: PrismaService): Promise<boolean> {
   const holders = await prisma.employee.findMany({
-    where: { status: { not: 'dismissed' }, role: { isActive: true, pages: { has: 'admin' } } },
+    where: { status: { notIn: [...NOT_WORKING] }, role: { isActive: true, pages: { has: 'admin' } } },
     select: { role: { select: { isActive: true, pages: true, can: true } } },
   });
   return !holders.some((e) => e.role && isFullAdminRole(e.role));

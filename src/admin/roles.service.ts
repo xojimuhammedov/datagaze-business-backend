@@ -4,6 +4,7 @@ import type { Prisma } from '../generated/prisma/client.js';
 import { PrismaService } from '../prisma/prisma.service.js';
 import type { CreateRole, UpdateRole } from './admin.schemas.js';
 import { EMPTY_CAN, type RoleCan } from './permissions.js';
+import { NOT_WORKING } from '../hr/employee-status.js';
 
 @Injectable()
 export class RolesService {
@@ -15,7 +16,7 @@ export class RolesService {
         isActive: active,
         OR: q ? [{ name: { contains: q, mode: 'insensitive' } }, { description: { contains: q, mode: 'insensitive' } }] : undefined,
       },
-      include: { _count: { select: { employees: { where: { status: { not: 'dismissed' } } } } } },
+      include: { _count: { select: { employees: { where: { status: { notIn: [...NOT_WORKING] } } } } } },
       orderBy: [{ isSystem: 'desc' }, { createdAt: 'asc' }],
     });
   }
@@ -25,7 +26,7 @@ export class RolesService {
       where: { id },
       include: {
         employees: {
-          where: { status: { not: 'dismissed' } },
+          where: { status: { notIn: [...NOT_WORKING] } },
           select: { id: true, fullName: true, department: { select: { id: true, name: true } }, position: { select: { id: true, name: true } } },
           orderBy: { fullName: 'asc' },
         },

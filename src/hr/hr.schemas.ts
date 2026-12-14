@@ -1,7 +1,9 @@
 import { z } from 'zod';
 import { zDate, zDateTime, zEmpId, zId, zMoney, zText } from '../common/zod.js';
 
-const employeeStatus = z.enum(['probation', 'active', 'on_leave', 'dismissed']);
+const employeeStatus = z.enum(['probation', 'active', 'on_leave', 'dismissed', 'pending_hire', 'hire_cancelled']);
+// Qo'lda faqat yaratishda: qolgani buyruq, "Sinovdan o'tdi" va cron orqali o'zgaradi (ADR-0002)
+const manualStatus = z.enum(['probation', 'active']);
 const eventType = z.enum(['training', 'trip', 'day_off', 'sick', 'vacation']);
 const month = z.string().regex(/^\d{4}-(0[1-9]|1[0-2])$/, 'Oy formati: YYYY-MM');
 
@@ -29,14 +31,13 @@ const employeeBase = z.object({
   roleId: zId.nullable().optional(),
   hiredAt: zDate,
   probationEnd: zDate.nullable().optional(),
-  status: employeeStatus,
   leaveBalance: z.number().int().min(0),
   phone: zText,
   email: z.email(),
   birthDate: zDate.nullable().optional(),
 });
 export const createEmployeeSchema = employeeBase.extend({
-  status: employeeStatus.default('probation'),
+  status: manualStatus.default('probation'),
   leaveBalance: z.number().int().min(0).default(21),
   salary: zMoney.optional(), // faqat salary: 'edit' bilan yoziladi
   orderNumber: z.string().optional(),
@@ -47,9 +48,14 @@ export type UpdateEmployee = z.infer<typeof updateEmployeeSchema>;
 export const salaryChangeSchema = z.object({
   amount: zMoney,
   date: zDate,
-  reason: z.enum(['hire', 'raise', 'probation_end', 'other']),
+  reason: z.enum(['hire', 'raise', 'other']), // probation_end — faqat "Sinovdan o'tdi" orqali
   orderNumber: z.string().optional(),
+  note: z.string().trim().max(500).optional(),
 });
+// "Sinovdan o'tdi" (Q20, Q33): yangi maosh ixtiyoriy, kiritilsa izoh majburiy
+export const probationPassSchema = z
+  .object({ salary: zMoney.optional(), note: z.string().trim().max(500).optional() })
+  .refine((v) => v.salary === undefined || !!v.note, { message: "Maosh o'zgarsa izoh majburiy", path: ['note'] });
 export const dismissSchema = z.object({ date: zDate, reason: zText });
 
 // ---------- Rekrutment ----------

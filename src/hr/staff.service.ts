@@ -12,12 +12,14 @@ import {
   requireCan,
   requireInScope,
 } from '../common/access.js';
+import { today } from '../common/dates.js';
 import { Prisma } from '../generated/prisma/client.js';
 import { PrismaService } from '../prisma/prisma.service.js';
+import { isWorking, NOT_HIRED, NOT_WORKING, probationPassTarget } from './employee-status.js';
 import type {
   CreateEmployee,
   departmentSchema,
-  dismissSchema,
+  probationPassSchema,
   employeeListQuery,
   positionListQuery,
   positionSchema,
@@ -61,7 +63,7 @@ export class StaffService {
   departments(active?: boolean) {
     return this.prisma.department.findMany({
       where: { isActive: active },
-      include: { head: empBrief, _count: { select: { employees: { where: { status: { not: 'dismissed' } } }, positions: true } } },
+      include: { head: empBrief, _count: { select: { employees: { where: { status: { notIn: [...NOT_WORKING] } } }, positions: true } } },
       orderBy: { name: 'asc' },
     });
   }
@@ -96,7 +98,7 @@ export class StaffService {
   positions(q: z.infer<typeof positionListQuery> = {}) {
     return this.prisma.position.findMany({
       where: { departmentId: q.departmentId, isActive: q.active },
-      include: { department: { select: { id: true, name: true } }, _count: { select: { employees: { where: { status: { not: 'dismissed' } } } } } },
+      include: { department: { select: { id: true, name: true } }, _count: { select: { employees: { where: { status: { notIn: [...NOT_WORKING] } } } } } },
       orderBy: { name: 'asc' },
     });
   }
@@ -117,7 +119,7 @@ export class StaffService {
     }
     if (dto.departmentId) {
       await this.checkDepartment(dto.departmentId, true);
-      const busy = await this.prisma.employee.count({ where: { positionId: id, departmentId: { not: dto.departmentId }, status: { not: 'dismissed' } } });
+      const busy = await this.prisma.employee.count({ where: { positionId: id, departmentId: { not: dto.departmentId }, status: { notIn: [...NOT_WORKING] } } });
       if (busy) throw new ConflictException(`Lavozimda boshqa bo'limning ${busy} ta xodimi bor — bo'limni o'zgartirib bo'lmaydi`);
     }
     return this.prisma.position.update({ where: { id }, data: dto, include: { department: { select: { id: true, name: true } } } });
@@ -151,13 +153,14 @@ export class StaffService {
 
   private async checkHead(headId: string, departmentId?: string) {
     const e = await this.prisma.employee.findUnique({ where: { id: headId }, include: { headOf: true } });
-    if (!e || e.status === 'dismissed') throw new BadRequestException('Boshliq sifatida tanlangan xodim topilmadi');
+    if (!e || !isWorking(e.status)) throw new BadRequestException('Boshliq sifatida tanlangan xodim topilmadi');
     if (e.headOf && e.headOf.id !== departmentId) throw new ConflictException(`${e.fullName} allaqachon "${e.headOf.name}" bo'limi boshlig'i`);
   }
 
   // ---------- Xodimlar ----------
   employeesBrief() {
-    return this.prisma.employee.findMany({ select: EMP_BRIEF_ROW, orderBy: { fullName: 'asc' } });
+    // Ishga qabul qilinmaganlar actor ham, tanlov ham bo'la olmaydi
+    return this.prisma.employee.findMany({ where: { status: { notIn: [...NOT_HIRED] } }, select: EMP_BRIEF_ROW, orderBy: { fullName: 'asc' } });
   }
 
   // Bo'lim doirasidagi actor faqat o'z bo'limini ko'radi (so'ralgan departmentId e'tiborsiz)
@@ -166,7 +169,8 @@ export class StaffService {
       where: {
         departmentId: deptScope(a) ?? q.departmentId,
         roleId: q.roleId,
-        status: q.status,
+        // "Qabul bekor qilindi" — faqat aniq so'ralsa (Q36)
+        status: q.status ?? { not: 'hire_cancelled' },
         OR: q.q ? [{ fullName: { contains: q.q, mode: 'insensitive' } }, { email: { contains: q.q, mode: 'insensitive' } }] : undefined,
       },
       include: {
@@ -314,7 +318,7 @@ export class StaffService {
     }
     if (p.managerId) {
       const m = await this.prisma.employee.findUnique({ where: { id: p.managerId } });
-      if (!m || m.status === 'dismissed') throw new BadRequestException('Rahbar sifatida tanlangan xodim topilmadi');
+      if (!m || !isWorking(m.status)) throw new BadRequestException('Rahbar sifatida tanlangan xodim topilmadi');
     }
   }
 
@@ -324,41 +328,33 @@ export class StaffService {
     const cur = await this.prisma.employee.findUnique({ where: { id }, select: { departmentId: true } });
     if (!cur) throw new NotFoundException('Xodim topilmadi');
     requireInScope(a, cur.departmentId);
+    // Buyruqsiz (Q19, ADR-0002); holatga ta'sir qilmaydi
     return this.prisma.employee.update({
       where: { id },
       data: {
         salary: dto.amount,
-        ...(dto.reason === 'probation_end' ? { status: 'active', probationEnd: dto.date } : {}),
-        salaryHistory: { create: { date: dto.date, amount: dto.amount, reason: dto.reason, orderNumber: dto.orderNumber } },
+        salaryHistory: { create: { date: dto.date, amount: dto.amount, reason: dto.reason, orderNumber: dto.orderNumber, note: dto.note || null } },
       },
       include: { salaryHistory: { orderBy: { date: 'asc' } } },
     });
   }
 
-  async dismiss(id: string, dto: z.infer<typeof dismissSchema>, a: ActorAccess) {
+  // "Sinovdan o'tdi" (Q20, Q33): addEmployee; yangi maosh — faqat salary: 'edit' bilan, izoh majburiy (sxemada)
+  async probationPass(id: string, dto: z.infer<typeof probationPassSchema>, a: ActorAccess) {
     const e = await this.manageable(id, a);
-    if (e.status === 'dismissed') throw new BadRequestException('Xodim allaqachon ishdan ketgan');
+    if (dto.salary !== undefined && a.salary !== 'edit') forbid();
+    const next = probationPassTarget(e);
+    if (!next) throw new ConflictException(`${e.fullName} sinov muddatida emas`);
+    const d = today();
     const saved = await this.prisma.employee.update({
-      where: { id },
+      where: { id, status: e.status },
       data: {
-        status: 'dismissed',
-        dismissedAt: dto.date,
-        checklists: {
-          create: {
-            kind: 'offboarding',
-            lastDay: dto.date,
-            reason: dto.reason,
-            items: {
-              create: [
-                { position: 0, title: 'Ariza fayli yuklash', owner: "HR mas'ul" },
-                { position: 1, title: 'Ishlarni topshirish', owner: 'Boshliq' },
-                { position: 2, title: 'Noutbuk va propuskni qaytarish', owner: 'Texnik yordam', due: dto.date },
-                { position: 3, title: 'Akkauntlarni yopish', owner: 'Admin', due: dto.date },
-                { position: 4, title: 'Yakuniy hisob-kitob (Finance)', owner: 'Finance' },
-              ],
-            },
-          },
-        },
+        ...next,
+        probationEnd: d,
+        ...(dto.salary !== undefined && {
+          salary: dto.salary,
+          salaryHistory: { create: { date: d, amount: dto.salary, reason: 'probation_end', note: dto.note } },
+        }),
       },
     });
     return hideEmployeeSalary(a, saved);
