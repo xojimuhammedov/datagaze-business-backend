@@ -73,6 +73,7 @@ export class AttendanceService {
         select: {
           id: true,
           fullName: true,
+          departmentId: true,
           attendance: { where: { date: { gte: from, lt: to } } },
           events: { where: { status: { in: [...COVERING_STATUSES] }, start: { lt: to }, end: { gte: from } }, select: { type: true, status: true, start: true, end: true } },
         },
@@ -91,6 +92,7 @@ export class AttendanceService {
         return {
           id: e.id,
           fullName: e.fullName,
+          departmentId: e.departmentId,
           days: days.map(({ date }) => {
             const r = rows.get(date);
             const ev = coveringEvent(date, events);

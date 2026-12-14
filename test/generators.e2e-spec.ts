@@ -101,6 +101,17 @@ describe('Signal va tabel generatorlari (e2e)', () => {
     expect(res.body.rows.length).toBeGreaterThanOrEqual(working);
   });
 
+  it("dashboard: oylik fond faqat maosh ruxsati bilan; kechikkan hisobotlar va bugungi hodisalar", async () => {
+    const ceo = await http().get('/api/hr/dashboard').set(as('aziz')).expect(200);
+    expect(typeof ceo.body.salaryFund).toBe('number');
+    expect(ceo.body.salaryFund).toBeGreaterThan(0);
+    expect(typeof ceo.body.overdueReports).toBe('number');
+    expect(typeof ceo.body.topCandidates).toBe('number');
+    expect(ceo.body.absentByType).toBeTypeOf('object');
+    const hr = await http().get('/api/hr/dashboard').set(as('hr')).expect(200);
+    expect(hr.body.salaryFund).toBeNull();
+  });
+
   it('qoralamada qayta hisoblash; yopilgan va tasdiqlangan tabel — 409; kelajak oyi — 400', async () => {
     await prisma.attendance.create({ data: { employeeId: emp('malika'), date: d('2026-12-01'), checkIn: '09:00', checkOut: '18:00' } });
     const again = await http().post('/api/hr/timesheets/2026-12').set(as('hr')).expect(201);

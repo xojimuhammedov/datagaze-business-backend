@@ -4,10 +4,11 @@ import { type ActorAccess, canValue, deptScope, forbid, isAdmin, requireCan, req
 import { z } from 'zod';
 import { addDays, today, ymd } from '../common/dates.js';
 import { claimed } from '../common/transition.js';
-import type { TimesheetStatus } from '../generated/prisma/enums.js';
+import type { ApplicationStatus, TimesheetStatus } from '../generated/prisma/enums.js';
 import { PrismaService } from '../prisma/prisma.service.js';
 import type { checklistListQuery, createChecklistSchema, signalListQuery } from './hr.schemas.js';
 import { EventsService } from './events.service.js';
+import { NOT_WORKING } from './employee-status.js';
 import { generateSignals, timesheetRows } from './generators.js';
 import { empBrief, empNoSalary } from './staff.service.js';
 
@@ -248,12 +249,17 @@ export class WorkforceService {
   async dashboard(a: ActorAccess) {
     const d = today();
     const dept = deptScope(a);
-    const [byStatus, openVacancies, pipeline, activeEvents, openSignals, approvals] = await Promise.all([
+    const openApps = { status: { in: ['new', 'scored', 'shortlisted', 'interview', 'offer'] as ApplicationStatus[] }, vacancy: { departmentId: dept } };
+    const [byStatus, openVacancies, pipeline, topCandidates, activeEvents, openSignals, overdueReports, fund, approvals] = await Promise.all([
       this.prisma.employee.groupBy({ by: ['status'], where: { departmentId: dept }, _count: { _all: true } }),
       this.prisma.vacancy.count({ where: { status: 'open', departmentId: dept } }),
-      this.prisma.application.count({ where: { status: { in: ['new', 'scored', 'shortlisted', 'interview', 'offer'] }, vacancy: { departmentId: dept } } }),
-      this.prisma.event.count({ where: { status: 'active', start: { lte: d }, end: { gte: d }, ...this.scopeWhere(a) } }),
+      this.prisma.application.count({ where: openApps }),
+      this.prisma.application.count({ where: { ...openApps, score: { gte: 70 } } }),
+      this.prisma.event.groupBy({ by: ['type'], where: { status: 'active', start: { lte: d }, end: { gte: d }, ...this.scopeWhere(a) }, _count: { _all: true } }),
       this.prisma.signal.count({ where: { closedAt: null, ...this.scopeWhere(a) } }),
+      this.prisma.report.count({ where: { status: { in: ['due', 'returned'] }, due: { lt: d }, ...this.scopeWhere(a) } }),
+      // Oylik fond — faqat maosh ruxsati bilan (ishlayotgan xodimlar)
+      a.salary ? this.prisma.employee.aggregate({ where: { departmentId: dept, status: { notIn: [...NOT_WORKING] } }, _sum: { salary: true } }) : null,
       this.approvals(a),
     ]);
     const count = (s: string) => byStatus.find((x) => x.status === s)?._count._all ?? 0;
@@ -264,8 +270,12 @@ export class WorkforceService {
       dismissed: count('dismissed'),
       openVacancies,
       candidatesInPipeline: pipeline,
-      absentToday: activeEvents,
+      topCandidates,
+      absentToday: activeEvents.reduce((s, x) => s + x._count._all, 0),
+      absentByType: Object.fromEntries(activeEvents.map((x) => [x.type, x._count._all])),
       openSignals,
+      overdueReports,
+      salaryFund: fund ? Number(fund._sum.salary ?? 0) : null,
       pendingApprovals: approvals.length,
     };
   }
