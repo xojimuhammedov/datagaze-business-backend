@@ -39,3 +39,17 @@ When a task says how to test, follow it. When it says nothing, cover the behavio
 - Actor for audited actions comes from the `x-user-id` header until authentication is added.
 - Roles: `Role` model + `Employee.roleId`; permission catalog in `src/admin/permissions.ts` mirrors `../src/mock/roles.js` (seed reads roles from there). Employee IDs are UUIDs (`@db.Uuid`, random per seed); the frontend reads org data through React Query hooks in `../src/api/org.js` and bridges to mock pages by email (`legacyId`).
 - Sales stage rules live in `src/sales/deals.service.ts` and mirror `checkTransition` in `../src/pages/sales/shared.jsx`.
+
+## Agent skills
+
+### Issue tracker
+
+Issues are local markdown files under `.scratch/<feature>/`. See `docs/agents/issue-tracker.md`.
+
+### Triage labels
+
+The five default roles (`needs-triage`, `needs-info`, `ready-for-agent`, `ready-for-human`, `wontfix`), recorded on each issue's `Status:` line. See `docs/agents/triage-labels.md`.
+
+### Domain docs
+
+Single-context: one `GLOSSARY.md` and `docs/adr/` at the repo root. See `docs/agents/domain.md`.
