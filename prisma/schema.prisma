@@ -522,19 +522,38 @@ model ChecklistItem {
 // =====================================================================
 
 model Attendance {
-  id          String   @id @default(cuid())
-  employeeId  String   @db.Uuid
-  employee    Employee @relation(fields: [employeeId], references: [id], onDelete: Cascade)
-  date        DateTime @db.Date
-  checkIn     String?
-  checkOut    String?
-  lateMinutes Int      @default(0)
-  absent      Boolean  @default(false)
-  // Hodisa kodi (T, S, D, K, O) — kun hodisa bilan qoplangan bo'lsa
-  code        String?
-  flag        String?
+  id           String   @id @default(cuid())
+  employeeId   String   @db.Uuid
+  employee     Employee @relation(fields: [employeeId], references: [id], onDelete: Cascade)
+  date         DateTime @db.Date
+  checkIn      String?
+  checkOut     String?
+  // Kechikish va erta ketish — kiritilgan paytdagi ish vaqtidan hisoblanadi (keyin qayta hisoblanmaydi)
+  lateMinutes  Int      @default(0)
+  earlyMinutes Int      @default(0)
+  absent       Boolean  @default(false)
+  // Hodisa kodi (T, S, D, K, O) saqlanmaydi: GET /hr/attendance uni hodisalardan hisoblaydi
+  flag         String?
 
   @@unique([employeeId, date])
+}
+
+// Kompaniya ish vaqti (Q13) — bitta yozuv (id = 1). Yozuv bo'lmasa standart: 09:00–18:00, shanba-yakshanba
+model WorkTime {
+  id          Int      @id @default(1)
+  start       String   @default("09:00")
+  end         String   @default("18:00")
+  // Dam olish kunlari: 0 — yakshanba, 6 — shanba (getUTCDay)
+  weekendDays Int[]    @default([0, 6])
+  updatedAt   DateTime @default(now()) @updatedAt
+}
+
+// Bayram kunlari (Q14) — Admin yuritadi
+model Holiday {
+  id        String   @id @default(cuid())
+  date      DateTime @unique @db.Date
+  name      String
+  createdAt DateTime @default(now())
 }
 
 enum TimesheetStatus {

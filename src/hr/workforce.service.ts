@@ -1,11 +1,11 @@
 import { BadRequestException, ConflictException, Injectable, NotFoundException } from '@nestjs/common';
 import { type ActorAccess, canValue, deptScope, forbid, isAdmin, requireCan, requireInScope } from '../common/access.js';
 import { z } from 'zod';
-import { monthRange, today, ymd } from '../common/dates.js';
+import { today, ymd } from '../common/dates.js';
 import { claimed } from '../common/transition.js';
 import type { TimesheetStatus } from '../generated/prisma/enums.js';
 import { PrismaService } from '../prisma/prisma.service.js';
-import type { attendanceQuery, checklistListQuery, createChecklistSchema, signalListQuery } from './hr.schemas.js';
+import type { checklistListQuery, createChecklistSchema, signalListQuery } from './hr.schemas.js';
 import { EventsService } from './events.service.js';
 import { empBrief, empNoSalary } from './staff.service.js';
 
@@ -128,16 +128,6 @@ export class WorkforceService {
         include: { items: { orderBy: { position: 'asc' } } },
       });
     });
-  }
-
-  // ---------- Davomat ----------
-  async attendance(q: z.infer<typeof attendanceQuery>, a: ActorAccess) {
-    const [from, to] = monthRange(q.month);
-    const rows = await this.prisma.attendance.findMany({
-      where: { employeeId: q.employeeId, date: { gte: from, lt: to }, ...this.scopeWhere(a) },
-      orderBy: [{ employeeId: 'asc' }, { date: 'asc' }],
-    });
-    return rows.map((r) => ({ ...r, date: ymd(r.date) }));
   }
 
   // ---------- Tabel ----------

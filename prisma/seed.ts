@@ -255,7 +255,6 @@ async function seedHr() {
         checkOut: d.out ?? null,
         lateMinutes: d.late ?? 0,
         absent: !!d.absent,
-        code: d.code ?? null,
         flag: d.flag ?? null,
       })),
   );

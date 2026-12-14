@@ -1,4 +1,4 @@
-import { BadRequestException, Body, Controller, Delete, Get, HttpCode, Param, Patch, Post, Query, UploadedFile, UseInterceptors } from '@nestjs/common';
+import { BadRequestException, Body, Controller, Delete, Get, HttpCode, Param, Patch, Post, Put, Query, UploadedFile, UseInterceptors } from '@nestjs/common';
 import { FileInterceptor } from '@nestjs/platform-express';
 import { ApiTags } from '@nestjs/swagger';
 import { z } from 'zod';
@@ -8,6 +8,7 @@ import { empIdParam, idParam } from '../common/zod.js';
 import type { EventType } from '../generated/prisma/enums.js';
 import { eventFileUpload, EventsService, type UploadedDoc } from './events.service.js';
 import * as H from './hr.schemas.js';
+import { AttendanceService } from './attendance.service.js';
 import { RecruitingService } from './recruiting.service.js';
 import { HrSettingsService } from './settings.service.js';
 import { photoUpload, StaffService, type UploadedImage } from './staff.service.js';
@@ -425,11 +426,6 @@ export class WorkforceController {
     return this.wf.setItemDone(id, body.done, a);
   }
 
-  @Get('attendance')
-  attendance(@Query({ schema: H.attendanceQuery }) q: I<typeof H.attendanceQuery>, @Actor(ActorAccessPipe) a: ActorAccess) {
-    return this.wf.attendance(q, a);
-  }
-
   @Get('timesheets')
   timesheets() {
     return this.wf.timesheets();
@@ -507,5 +503,51 @@ export class HrSettingsController {
   ) {
     requireAdmin(a);
     return this.settings.updateEventType(type, body);
+  }
+}
+
+// ---------- Davomat, ish vaqti, bayram kunlari (Q5, Q13, Q14, Q26) ----------
+@ApiTags('HR · Davomat')
+@Controller('hr')
+export class AttendanceController {
+  constructor(private readonly att: AttendanceService) {}
+
+  @Get('attendance')
+  attendance(@Query({ schema: H.attendanceQuery }) q: I<typeof H.attendanceQuery>, @Actor(ActorAccessPipe) a: ActorAccess) {
+    return this.att.attendance(q, a);
+  }
+
+  @Put('attendance')
+  saveAttendance(@Body({ schema: H.saveAttendanceSchema }) body: I<typeof H.saveAttendanceSchema>, @Actor(ActorAccessPipe) a: ActorAccess) {
+    requireValue(a, 'timesheet', ['prepare', 'all']);
+    return this.att.save(body, a);
+  }
+
+  @Get('settings/work-time')
+  workTime() {
+    return this.att.workTime();
+  }
+
+  @Patch('settings/work-time')
+  updateWorkTime(@Body({ schema: H.workTimeSchema }) body: I<typeof H.workTimeSchema>, @Actor(ActorAccessPipe) a: ActorAccess) {
+    requireAdmin(a);
+    return this.att.updateWorkTime(body);
+  }
+
+  @Get('holidays')
+  holidays(@Query({ schema: H.holidayListQuery }) q: I<typeof H.holidayListQuery>) {
+    return this.att.holidays(q);
+  }
+
+  @Post('holidays')
+  createHoliday(@Body({ schema: H.holidaySchema }) body: I<typeof H.holidaySchema>, @Actor(ActorAccessPipe) a: ActorAccess) {
+    requireAdmin(a);
+    return this.att.createHoliday(body);
+  }
+
+  @Delete('holidays/:id')
+  removeHoliday(@Param('id', { schema: idParam }) id: string, @Actor(ActorAccessPipe) a: ActorAccess) {
+    requireAdmin(a);
+    return this.att.removeHoliday(id);
   }
 }

@@ -1,5 +1,6 @@
 import { z } from 'zod';
 import { zDate, zDateTime, zEmpId, zId, zMoney, zText } from '../common/zod.js';
+import { HHMM } from './attendance.js';
 
 const employeeStatus = z.enum(['probation', 'active', 'on_leave', 'dismissed', 'pending_hire', 'hire_cancelled']);
 // Qo'lda faqat yaratishda: qolgani buyruq, "Sinovdan o'tdi" va cron orqali o'zgaradi (ADR-0002)
@@ -240,6 +241,32 @@ export const createChecklistSchema = z.object({
 });
 export const checklistItemSchema = z.object({ done: z.boolean() });
 export const attendanceQuery = z.object({ month, employeeId: zEmpId.optional() });
+
+// ---------- Davomat, ish vaqti, bayramlar (Q5, Q13, Q14) ----------
+const hhmm = z.string().regex(HHMM, 'Vaqt formati: HH:MM');
+const attendanceRecord = z
+  .object({
+    employeeId: zEmpId,
+    date: z.iso.date(),
+    checkIn: hhmm.nullable().default(null),
+    checkOut: hhmm.nullable().default(null),
+    absent: z.boolean().default(false),
+  })
+  .refine((r) => !r.absent || (!r.checkIn && !r.checkOut), { message: 'Kelmagan kunda kelish/ketish vaqti bo\'lmaydi', path: ['absent'] })
+  .refine((r) => !r.checkIn || !r.checkOut || r.checkIn < r.checkOut, { message: 'Ketish vaqti kelishdan keyin bo\'lishi kerak', path: ['checkOut'] });
+// Bo'sh yozuv (vaqtlarsiz va absent=false) — o'sha kun davomati o'chiriladi
+export const saveAttendanceSchema = z.object({ records: z.array(attendanceRecord).min(1).max(500) });
+
+export const workTimeSchema = z
+  .object({
+    start: hhmm,
+    end: hhmm,
+    weekendDays: z.array(z.number().int().min(0).max(6)).max(6).refine((d) => new Set(d).size === d.length, 'Kunlar takrorlanmasin'),
+  })
+  .partial();
+
+export const holidayListQuery = z.object({ year: z.coerce.number().int().min(2000).max(2100).optional() });
+export const holidaySchema = z.object({ date: zDate, name: zText });
 export const timesheetStatusSchema = z.object({ status: z.enum(['draft', 'closed', 'sent', 'confirmed', 'returned']) });
 export const monthParam = month;
 export const sourceSchema = z.object({ name: zText });
