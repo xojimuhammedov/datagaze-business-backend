@@ -99,6 +99,7 @@ model Employee {
   approvedL2Events   Event[]             @relation("EventApproverL2")
   rejectedEvents     Event[]             @relation("EventRejecter")
   eventFiles         EventFile[]
+  reportFiles        ReportFile[]
   orders             Order[]             @relation("OrderEmployee")
   signedOrders       Order[]             @relation("OrderSigner")
   hrReports          Report[]
@@ -425,10 +426,25 @@ model Report {
   submittedAt DateTime?    @db.Date
   status      ReportStatus @default(due)
   text        String?
-  files       String[]
+  files       ReportFile[]
   aiSummary   String?
   place       String?
   typeName    String?
+}
+
+// Hodisa hisoboti fayllari — hodisa fayllari kabi (PDF/JPG/PNG, 10 MB). url null — seed'dagi eski nom, fayl o'zi yo'q
+model ReportFile {
+  id           String   @id @default(cuid())
+  reportId     String
+  report       Report   @relation(fields: [reportId], references: [id], onDelete: Cascade)
+  name         String
+  url          String?
+  size         Int      @default(0)
+  uploadedById String   @db.Uuid
+  uploadedBy   Employee @relation(fields: [uploadedById], references: [id])
+  createdAt    DateTime @default(now())
+
+  @@index([reportId])
 }
 
 enum SignalKind {

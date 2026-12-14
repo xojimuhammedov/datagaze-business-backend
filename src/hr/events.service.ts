@@ -8,7 +8,7 @@ import { type ActorAccess, actorFromRow, deptScope, forbid, isAdmin, requireCan,
 import { addDays, today, ymd } from '../common/dates.js';
 import { claimed } from '../common/transition.js';
 import type { EventTypeConfig, Prisma } from '../generated/prisma/client.js';
-import type { EventStatus, EventType, OrderType } from '../generated/prisma/enums.js';
+import type { EventStatus, EventType, OrderType, ReportStatus } from '../generated/prisma/enums.js';
 import { PrismaService } from '../prisma/prisma.service.js';
 import type {
   cancelOrderSchema,
@@ -30,6 +30,7 @@ import {
   fillsStage,
   inScope,
   pendingStage,
+  reportActions,
   scopeWhere,
   type Stage,
   stageKind,
@@ -49,6 +50,7 @@ const DAY = 86_400_000;
 
 // ---------- Hodisa fayllari ----------
 const EVENT_DIR = join(UPLOADS_DIR, 'events');
+const REPORT_DIR = join(UPLOADS_DIR, 'reports');
 const FILE_TYPES: Record<string, string> = { 'application/pdf': '.pdf', 'image/jpeg': '.jpg', 'image/png': '.png' };
 export type UploadedDoc = { buffer: Buffer; mimetype: string; size: number; originalname: string };
 export const eventFileUpload = {
@@ -74,7 +76,7 @@ const listInclude = {
 const detailInclude = {
   ...listInclude,
   order: true,
-  reports: true,
+  reports: { include: { files: { orderBy: { createdAt: 'asc' }, include: { uploadedBy: empBrief } } } },
   files: { orderBy: { createdAt: 'asc' }, include: { uploadedBy: empBrief } },
   createdBy: empBrief,
   approvedL1By: empBrief,
@@ -99,6 +101,8 @@ const wf = (e: EventRow): WorkflowEvent => ({
   approvedL1ById: e.approvedL1ById,
 });
 type Activatable = { id: string; type: EventType; employeeId: string; end: Date; days: number };
+type DetailRow = Prisma.EventGetPayload<{ include: typeof detailInclude }>;
+
 const withDept = { employee: { select: { departmentId: true } } } as const;
 
 @Injectable()
@@ -171,7 +175,7 @@ export class EventsService implements OnApplicationBootstrap {
     const e = await this.prisma.event.findUnique({ where: { id }, include: detailInclude });
     if (!e) throw new NotFoundException('Hodisa topilmadi');
     if (!canSee(a, wf(e))) forbid();
-    return this.view(e, a, await this.typeConfig(e.type));
+    return this.detailView(e, a, await this.typeConfig(e.type));
   }
 
   // Javobdagi amal belgilari: frontend tugmalarni shularga qarab ko'rsatadi (o'zida qoida nusxasi yo'q)
@@ -182,7 +186,14 @@ export class EventsService implements OnApplicationBootstrap {
 
   private async detail(id: string, a: ActorAccess, db: Db = this.prisma) {
     const e = await db.event.findUniqueOrThrow({ where: { id }, include: detailInclude });
-    return this.view(e, a, await this.typeConfig(e.type, db));
+    return this.detailView(e, a, await this.typeConfig(e.type, db));
+  }
+
+  // Batafsil javob: hodisa amallari + har bir hisobotda canSubmit / canReview
+  private detailView(e: DetailRow, a: ActorAccess, cfg: EventTypeConfig) {
+    const v = this.view(e, a, cfg);
+    const row = (r: DetailRow['reports'][number]) => ({ employeeId: r.employeeId, employeeDeptId: e.employee.departmentId, status: r.status, eventCreatedById: e.createdById });
+    return { ...v, reports: e.reports.map((r) => ({ ...r, ...reportActions(a, row(r)) })) };
   }
 
   // Barcha tur sozlamalari bir so'rovda (ro'yxat uchun)
@@ -530,40 +541,93 @@ export class EventsService implements OnApplicationBootstrap {
   }
 
   // ---------- Hisobotlar ----------
-  reports(q: z.infer<typeof reportListQuery>, a: ActorAccess) {
-    return this.prisma.report.findMany({
+  async reports(q: z.infer<typeof reportListQuery>, a: ActorAccess) {
+    const rows = await this.prisma.report.findMany({
       where: { status: q.status, employeeId: q.employeeId, ...this.scopeWhere(a) },
-      include: { employee: empBrief, event: true },
+      include: {
+        employee: { select: { id: true, fullName: true, departmentId: true } },
+        event: true,
+        files: { orderBy: { createdAt: 'asc' }, include: { uploadedBy: empBrief } },
+      },
       orderBy: { due: 'asc' },
     });
+    return rows.map((r) => ({ ...r, ...reportActions(a, this.reportRow(r)) }));
   }
 
-  // Hodisa hisobotini egasi yoki hodisa yaratuvchisi topshiradi
-  async submitReport(id: string, dto: z.infer<typeof submitReportSchema>, a: ActorAccess) {
-    const r = await this.prisma.report.findUnique({ where: { id }, include: { event: { select: { createdById: true } } } });
+  private reportRow(r: { employeeId: string; status: ReportStatus; employee: { departmentId: string }; event: { createdById: string | null } | null }) {
+    return { employeeId: r.employeeId, employeeDeptId: r.employee.departmentId, status: r.status, eventCreatedById: r.event?.createdById ?? null };
+  }
+
+  // Hisobot va actorning shu hisobotdagi amallari
+  private async reportFor(id: string, a: ActorAccess) {
+    const r = await this.prisma.report.findUnique({
+      where: { id },
+      include: { employee: { select: { departmentId: true } }, event: { select: { createdById: true } } },
+    });
     if (!r) throw new NotFoundException('Hisobot topilmadi');
-    if (r.employeeId !== a.id && r.event?.createdById !== a.id) forbid();
-    if (r.status !== 'due' && r.status !== 'returned') throw new BadRequestException('Hisobot allaqachon topshirilgan');
-    claimed(await this.prisma.report.updateMany({ where: { id, status: r.status }, data: { ...dto, status: 'submitted', submittedAt: today() } }));
-    return this.prisma.report.findUniqueOrThrow({ where: { id } });
+    return { r, can: reportActions(a, this.reportRow(r)) };
   }
 
+  private async reportView(id: string, a: ActorAccess) {
+    const r = await this.prisma.report.findUniqueOrThrow({
+      where: { id },
+      include: {
+        employee: { select: { id: true, fullName: true, departmentId: true } },
+        event: true,
+        files: { orderBy: { createdAt: 'asc' }, include: { uploadedBy: empBrief } },
+      },
+    });
+    return { ...r, ...reportActions(a, this.reportRow(r)) };
+  }
+
+  // Hodisa hisobotini egasi yoki hodisa yaratuvchisi topshiradi (due / returned). Fayllar — alohida yuklanadi
+  async submitReport(id: string, dto: z.infer<typeof submitReportSchema>, a: ActorAccess) {
+    const { r, can } = await this.reportFor(id, a);
+    if (r.employeeId !== a.id && r.event?.createdById !== a.id) forbid();
+    if (!can.canSubmit) throw new BadRequestException('Hisobot allaqachon topshirilgan');
+    claimed(await this.prisma.report.updateMany({ where: { id, status: r.status }, data: { text: dto.text, status: 'submitted', submittedAt: today() } }));
+    return this.reportView(id, a);
+  }
+
+  // Qabul qilish / qaytarish — reviewReport, o'z doirasida; muallif (egasi yoki hodisa yaratuvchisi) emas
   async reviewReport(id: string, accept: boolean, a: ActorAccess) {
     requireCan(a, 'reviewReport');
-    const own = await this.prisma.report.findUnique({ where: { id }, select: { employeeId: true } });
-    if (!own) throw new NotFoundException('Hisobot topilmadi');
-    await this.employeeInScope(a, own.employeeId);
-    return this.prisma.$transaction(async (tx) => {
-      const r = await tx.report.findUniqueOrThrow({ where: { id } });
-      if (r.status !== 'submitted') throw new BadRequestException('Faqat topshirilgan hisobot ko‘rib chiqiladi');
-      if (accept && r.eventId) await this.requireDocs(tx, r.eventId);
+    const { r } = await this.reportFor(id, a);
+    requireInScope(a, r.employee.departmentId);
+    if (r.employeeId === a.id || r.event?.createdById === a.id) forbid(); // muallif o'zinikini ko'rib chiqmaydi
+    await this.prisma.$transaction(async (tx) => {
+      const cur = await tx.report.findUniqueOrThrow({ where: { id } });
+      if (cur.status !== 'submitted') throw new BadRequestException('Faqat topshirilgan hisobot ko‘rib chiqiladi');
+      if (accept && cur.eventId) await this.requireDocs(tx, cur.eventId);
       claimed(await tx.report.updateMany({ where: { id, status: 'submitted' }, data: { status: accept ? 'accepted' : 'returned' } }));
-      const updated = await tx.report.findUniqueOrThrow({ where: { id } });
-      if (accept && r.eventId) {
-        await tx.event.updateMany({ where: { id: r.eventId, status: { in: ['active', 'report_due'] } }, data: { status: 'closed' } });
+      if (accept && cur.eventId) {
+        await tx.event.updateMany({ where: { id: cur.eventId, status: { in: ['active', 'report_due'] } }, data: { status: 'closed' } });
       }
-      return updated;
     });
+    return this.reportView(id, a);
+  }
+
+  // Hisobot fayllari: hodisa fayllari bilan bir xil cheklovlar; faqat topshirilguncha (canSubmit)
+  async addReportFile(id: string, file: UploadedDoc, a: ActorAccess) {
+    const { can } = await this.reportFor(id, a);
+    if (!can.canSubmit) forbid();
+    const name = `${randomUUID()}${FILE_TYPES[file.mimetype]}`;
+    await mkdir(REPORT_DIR, { recursive: true });
+    await writeFile(join(REPORT_DIR, name), file.buffer);
+    return this.prisma.reportFile.create({
+      data: { reportId: id, name: Buffer.from(file.originalname, 'latin1').toString('utf8'), url: `/uploads/reports/${name}`, size: file.size, uploadedById: a.id },
+      include: { uploadedBy: empBrief },
+    });
+  }
+
+  async removeReportFile(id: string, fileId: string, a: ActorAccess) {
+    const { can } = await this.reportFor(id, a);
+    if (!can.canSubmit) forbid();
+    const f = await this.prisma.reportFile.findFirst({ where: { id: fileId, reportId: id } });
+    if (!f) throw new NotFoundException('Fayl topilmadi');
+    await this.prisma.reportFile.delete({ where: { id: fileId } });
+    if (f.url?.startsWith('/uploads/reports/')) await unlink(join(REPORT_DIR, f.url.slice('/uploads/reports/'.length))).catch(() => undefined);
+    return { id: fileId };
   }
 
   // docsRequired turida fayl yuklanmagan bo'lsa hodisani yopib bo'lmaydi

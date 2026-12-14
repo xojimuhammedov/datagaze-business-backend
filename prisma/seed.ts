@@ -206,11 +206,16 @@ async function seedHr() {
       submittedAt: day(r.submittedAt),
       status: r.status,
       text: r.text,
-      files: r.files,
       aiSummary: r.aiSummary ?? null,
       place: r.place ?? null,
       typeName: r.typeName ?? null,
     })),
+  });
+  // Mock'dagi fayl nomlari — fayl o'zi yo'q (url null)
+  await prisma.reportFile.createMany({
+    data: H.reports.flatMap((r: any) =>
+      (r.files ?? []).map((name: string, i: number) => ({ id: `rf_${r.id}_${i + 1}`, reportId: r.id, name, uploadedById: eid(r.employeeId) })),
+    ),
   });
 
   await prisma.signal.createMany({

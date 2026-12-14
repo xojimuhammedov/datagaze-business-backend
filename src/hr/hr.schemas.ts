@@ -207,7 +207,7 @@ export const cancelOrderSchema = z.object({ replacedBy: z.string().optional() })
 export const updateOrderSchema = z.object({ text: zText });
 
 export const reportListQuery = z.object({ status: z.enum(['due', 'submitted', 'accepted', 'returned']).optional(), employeeId: zEmpId.optional() });
-export const submitReportSchema = z.object({ text: zText, files: z.array(zText).default([]) });
+export const submitReportSchema = z.object({ text: zText }); // fayllar — POST /hr/reports/:id/files
 
 // ---------- Signal / cheklist / davomat / tabel ----------
 export const signalListQuery = z.object({ open: z.stringbool().optional(), employeeId: zEmpId.optional() });

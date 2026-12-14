@@ -323,6 +323,19 @@ export class EventsController {
     return this.ev.submitReport(id, body, a);
   }
 
+  // Hisobot fayli: multipart/form-data, maydon "file" (PDF, JPG, PNG; 10 MB gacha) — topshirilguncha
+  @Post('reports/:id/files')
+  @UseInterceptors(FileInterceptor('file', eventFileUpload))
+  uploadReportFile(@Param('id', { schema: idParam }) id: string, @UploadedFile() file: UploadedDoc | undefined, @Actor(ActorAccessPipe) a: ActorAccess) {
+    if (!file) throw new BadRequestException('Fayl yuborilmadi (maydon: file)');
+    return this.ev.addReportFile(id, file, a);
+  }
+
+  @Delete('reports/:id/files/:fileId')
+  removeReportFile(@Param('id', { schema: idParam }) id: string, @Param('fileId', { schema: idParam }) fileId: string, @Actor(ActorAccessPipe) a: ActorAccess) {
+    return this.ev.removeReportFile(id, fileId, a);
+  }
+
   @Post('reports/:id/accept')
   acceptReport(@Param('id', { schema: idParam }) id: string, @Actor(ActorAccessPipe) a: ActorAccess) {
     return this.ev.reviewReport(id, true, a);

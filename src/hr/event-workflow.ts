@@ -138,3 +138,26 @@ export function cancelEffects(e: Pick<WorkflowEvent, 'type' | 'status'>, orderSt
     refundLeave: e.type === 'vacation' && (e.status === 'active' || e.status === 'report_due'),
   };
 }
+
+// ---------- Hodisa hisoboti (spec Q23) ----------
+
+export interface ReportRow {
+  employeeId: string;
+  employeeDeptId: string;
+  status: 'due' | 'submitted' | 'accepted' | 'returned';
+  eventCreatedById: string | null;
+}
+
+export interface ReportActions {
+  canSubmit: boolean; // matn va fayllar — egasi yoki hodisa yaratuvchisi, due/returned holatida
+  canReview: boolean; // qabul qilish / qaytarish — reviewReport, o'z doirasida; muallif (egasi yoki yaratuvchi) emas
+}
+
+export function reportActions(a: Actor, r: ReportRow): ReportActions {
+  const author = a.id === r.employeeId || (!!r.eventCreatedById && a.id === r.eventCreatedById);
+  const deptOk = a.scope !== 'dept' || r.employeeDeptId === a.departmentId;
+  return {
+    canSubmit: author && (r.status === 'due' || r.status === 'returned'),
+    canReview: !!a.can.reviewReport && r.status === 'submitted' && !author && deptOk,
+  };
+}

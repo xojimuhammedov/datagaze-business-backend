@@ -1,4 +1,4 @@
-import { actions, advance, type Actor, cancelEffects, canSee, fillsStage, scopeWhere, type WorkflowConfig, type WorkflowEvent } from './event-workflow.js';
+import { actions, advance, type Actor, cancelEffects, canSee, fillsStage, reportActions, type ReportRow, scopeWhere, type WorkflowConfig, type WorkflowEvent } from './event-workflow.js';
 
 // Rollar seed'dagidek: Rahbar (CEO), Bo'lim boshlig'i, HR mas'ul, Admin, oddiy xodim
 const actor = (id: string, can: Actor['can'] = {}, over: Partial<Actor> = {}): Actor => ({ id, departmentId: 'd1', can, scope: 'all', ...over });
@@ -161,5 +161,27 @@ describe('bekor qilish effektlari', () => {
     expect(cancelEffects(ev({ status: 'order_pending' }), 'draft')).toEqual({ cancelOrder: true, refundLeave: false });
     expect(cancelEffects(ev({ status: 'active' }), 'signed')).toEqual({ cancelOrder: false, refundLeave: true });
     expect(cancelEffects(ev({ status: 'active', type: 'trip' }), null)).toEqual({ cancelOrder: false, refundLeave: false });
+  });
+});
+
+describe('hodisa hisoboti (Q23)', () => {
+  const reviewer = actor('rev', { reviewReport: true }, { scope: 'dept' });
+  const rep = (over: Partial<ReportRow> = {}): ReportRow => ({ employeeId: 'emp', employeeDeptId: 'd1', status: 'due', eventCreatedById: 'creator', ...over });
+
+  it('egasi va hodisa yaratuvchisi due/returned holatida topshiradi; boshqasi — yo\'q', () => {
+    expect(reportActions(staff, rep()).canSubmit).toBe(true);
+    expect(reportActions(actor('creator'), rep({ status: 'returned' })).canSubmit).toBe(true);
+    expect(reportActions(ceo, rep()).canSubmit).toBe(false);
+    expect(reportActions(staff, rep({ status: 'submitted' })).canSubmit).toBe(false);
+    expect(reportActions(staff, rep({ status: 'accepted' })).canSubmit).toBe(false);
+  });
+
+  it("reviewReport: faqat topshirilgan, o'z bo'limida, muallif emas", () => {
+    expect(reportActions(reviewer, rep({ status: 'submitted' })).canReview).toBe(true);
+    expect(reportActions(reviewer, rep({ status: 'due' })).canReview).toBe(false);
+    expect(reportActions(reviewer, rep({ status: 'submitted', employeeDeptId: 'd2' })).canReview).toBe(false);
+    expect(reportActions(reviewer, rep({ status: 'submitted', employeeId: 'rev' })).canReview).toBe(false);
+    expect(reportActions(reviewer, rep({ status: 'submitted', eventCreatedById: 'rev' })).canReview).toBe(false); // yaratuvchi topshirgan
+    expect(reportActions(staff, rep({ status: 'submitted' })).canReview).toBe(false);
   });
 });
