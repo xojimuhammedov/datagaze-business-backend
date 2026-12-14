@@ -50,9 +50,9 @@ describe('canApproveEvent (frontend canApproveEvent bilan bir xil)', () => {
 });
 
 describe('canRejectEvent', () => {
-  it("qoralamani 1-bosqich tasdiqlovchisi, approved_l2 ni 2-bosqich tasdiqlovchisi rad etadi", () => {
+  it("qoralamani 1-bosqich tasdiqlovchisi, approved_l1 ni 2-bosqich tasdiqlovchisi rad etadi", () => {
     expect(canRejectEvent(actor({ can: { approveL1: 'all' } }), ev({ status: 'draft' }))).toBe(true);
-    expect(canRejectEvent(actor({ can: { approveL2: true } }), ev({ status: 'approved_l2' }))).toBe(true);
+    expect(canRejectEvent(actor({ can: { approveL2: true } }), ev({ status: 'approved_l1' }))).toBe(true);
     expect(canRejectEvent(actor({ can: { approveL1: 'all' } }), ev({ status: 'approved_l1' }))).toBe(false);
   });
 });

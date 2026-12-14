@@ -125,7 +125,7 @@ export const createInterviewSchema = z.object({ at: zDateTime, format: zText, pa
 export const updateInterviewSchema = z.object({ at: zDateTime, result: z.string(), rating: z.number().int().min(1).max(5) }).partial();
 
 // ---------- Hodisalar / buyruqlar / hisobotlar ----------
-const eventStatus = z.enum(['draft', 'submitted', 'approved_l1', 'approved_l2', 'order_pending', 'active', 'report_due', 'closed', 'rejected', 'cancelled']);
+const eventStatus = z.enum(['draft', 'submitted', 'approved_l1', 'order_pending', 'active', 'report_due', 'closed', 'rejected', 'cancelled']);
 const orderType = z.enum(['hire', 'dismiss', 'salary', 'training', 'trip', 'vacation', 'day_off', 'other']);
 
 export const eventListQuery = z.object({

@@ -286,7 +286,6 @@ enum EventStatus {
   draft
   submitted
   approved_l1
-  approved_l2
   order_pending
   active
   report_due

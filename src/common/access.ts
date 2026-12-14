@@ -92,7 +92,6 @@ export function canApproveEvent(a: ActorAccess, ev: EventRef): boolean {
 // Rad etish — o'sha bosqichni tasdiqlay oladigan kishi. Qoralamani 1-bosqich tasdiqlovchisi rad eta oladi.
 export function canRejectEvent(a: ActorAccess, ev: EventRef): boolean {
   if (ev.status === 'draft') return canApproveEvent(a, { ...ev, status: 'submitted' });
-  if (ev.status === 'approved_l2') return canApproveEvent(a, { ...ev, status: 'approved_l1' });
   return canApproveEvent(a, ev);
 }
 

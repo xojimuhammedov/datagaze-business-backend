@@ -1,6 +1,6 @@
 # `approved_l2` holatini olib tashlash
 
-Status: ready-for-agent
+Status: resolved
 
 Spec: `../spec.md` (Q2)
 

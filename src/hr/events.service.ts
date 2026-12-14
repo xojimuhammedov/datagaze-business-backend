@@ -31,7 +31,7 @@ const ORDER_PREFIX: Record<OrderType, string> = {
 
 const DAY = 86_400_000;
 const FINAL: EventStatus[] = ['closed', 'rejected', 'cancelled'];
-const REJECTABLE: EventStatus[] = ['draft', 'submitted', 'approved_l1', 'approved_l2'];
+const REJECTABLE: EventStatus[] = ['draft', 'submitted', 'approved_l1'];
 
 // ---------- Hodisa fayllari ----------
 const EVENT_DIR = join(UPLOADS_DIR, 'events');
