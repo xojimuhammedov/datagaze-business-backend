@@ -6,6 +6,7 @@ import { join } from 'node:path';
 import { z } from 'zod';
 import { type ActorAccess, actorFromRow, forbid, isAdmin } from '../common/access.js';
 import { addDays, today, ymd } from '../common/dates.js';
+import { claimed } from '../common/transition.js';
 import type { EventTypeConfig, Prisma } from '../generated/prisma/client.js';
 import type { EventStatus, EventType, OrderType } from '../generated/prisma/enums.js';
 import { PrismaService } from '../prisma/prisma.service.js';
@@ -298,7 +299,10 @@ export class EventsService implements OnApplicationBootstrap {
     if (!cfg.isActive) throw new BadRequestException(`"${cfg.name}" turi faol emas`);
     this.requireFields(e.type, e);
     this.checkDates(cfg, e.start);
-    await this.prisma.$transaction((tx) => this.enter(tx, e, cfg, 0));
+    await this.prisma.$transaction(async (tx) => {
+      claimed(await tx.event.updateMany({ where: { id, status: 'draft' }, data: { status: 'submitted' } }));
+      await this.enter(tx, e, cfg, 0);
+    });
     return this.detail(id, a);
   }
 
@@ -312,10 +316,13 @@ export class EventsService implements OnApplicationBootstrap {
       const cfg = await this.typeConfig(e.type, tx);
       if (!actions(a, wf(e), cfg).canApprove) forbid();
       const now = new Date();
-      await tx.event.update({
-        where: { id },
-        data: stage === 1 ? { approvedL1ById: a.id, approvedL1At: now } : { approvedL2ById: a.id, approvedL2At: now },
-      });
+      // Shartli: shu bosqichni ikki kishi bir vaqtda tasdiqlasa, ikkinchisi 409 oladi
+      claimed(
+        await tx.event.updateMany({
+          where: { id, status: e.status },
+          data: stage === 1 ? { approvedL1ById: a.id, approvedL1At: now } : { approvedL2ById: a.id, approvedL2At: now },
+        }),
+      );
       await this.enter(tx, e, cfg, stage);
       return this.detail(id, a, tx);
     });
@@ -357,7 +364,12 @@ export class EventsService implements OnApplicationBootstrap {
     const e = await this.prisma.event.findUniqueOrThrow({ where: { id }, include: withDept });
     if (!pendingStage(e.status)) throw new BadRequestException('Bu bosqichda rad etib bo‘lmaydi');
     if (!actions(a, wf(e), await this.typeConfig(e.type)).canReject) forbid();
-    await this.prisma.event.update({ where: { id }, data: { status: 'rejected', rejectReason: reason, rejectedById: a.id, rejectedAt: new Date() } });
+    claimed(
+      await this.prisma.event.updateMany({
+        where: { id, status: e.status },
+        data: { status: 'rejected', rejectReason: reason, rejectedById: a.id, rejectedAt: new Date() },
+      }),
+    );
     return this.detail(id, a);
   }
 
@@ -367,10 +379,10 @@ export class EventsService implements OnApplicationBootstrap {
       const e = await tx.event.findUniqueOrThrow({ where: { id }, include: { ...withDept, order: true } });
       if (FINAL_STATUSES.includes(e.status)) throw new BadRequestException('Hodisa yakunlangan');
       if (!actions(a, wf(e), await this.typeConfig(e.type, tx)).canCancel) forbid();
+      claimed(await tx.event.updateMany({ where: { id, status: e.status }, data: { status: 'cancelled' } }));
       const fx = cancelEffects(e, e.order?.status ?? null);
       if (fx.cancelOrder && e.order) await tx.order.update({ where: { id: e.order.id }, data: { status: 'cancelled' } });
       if (fx.refundLeave) await tx.employee.update({ where: { id: e.employeeId }, data: { leaveBalance: { increment: e.days } } });
-      await tx.event.update({ where: { id }, data: { status: 'cancelled' } });
       return this.detail(id, a, tx);
     });
   }
@@ -423,7 +435,8 @@ export class EventsService implements OnApplicationBootstrap {
   async reviewOrder(id: string) {
     const o = await this.prisma.order.findUniqueOrThrow({ where: { id } });
     if (o.status !== 'draft') throw new BadRequestException('Faqat qoralama tekshiriladi');
-    return this.prisma.order.update({ where: { id }, data: { status: 'reviewed' } });
+    claimed(await this.prisma.order.updateMany({ where: { id, status: 'draft' }, data: { status: 'reviewed' } }));
+    return this.prisma.order.findUniqueOrThrow({ where: { id } });
   }
 
   // Imzolash: bog'langan hodisa faollashadi, safar/trening uchun hisobot muddati qo'yiladi
@@ -431,7 +444,8 @@ export class EventsService implements OnApplicationBootstrap {
     return this.prisma.$transaction(async (tx) => {
       const o = await tx.order.findUniqueOrThrow({ where: { id }, include: { event: true } });
       if (o.status !== 'draft' && o.status !== 'reviewed') throw new BadRequestException('Buyruq imzolash bosqichida emas');
-      const signed = await tx.order.update({ where: { id }, data: { status: 'signed', signedById: actor } });
+      claimed(await tx.order.updateMany({ where: { id, status: o.status }, data: { status: 'signed', signedById: actor } }));
+      const signed = await tx.order.findUniqueOrThrow({ where: { id } });
       const ev = o.event;
       if (ev && ev.status === 'order_pending') await this.activate(tx, ev, await this.typeConfig(ev.type, tx));
       if (o.type === 'dismiss') await tx.employee.update({ where: { id: o.employeeId }, data: { status: 'dismissed', dismissedAt: o.date } });
@@ -442,11 +456,14 @@ export class EventsService implements OnApplicationBootstrap {
   async cancelOrder(id: string, dto: z.infer<typeof cancelOrderSchema>) {
     const o = await this.prisma.order.findUniqueOrThrow({ where: { id } });
     if (o.status === 'cancelled') throw new BadRequestException('Buyruq allaqachon bekor qilingan');
-    return this.prisma.order.update({ where: { id }, data: { status: 'cancelled', replacedBy: dto.replacedBy } });
+    claimed(await this.prisma.order.updateMany({ where: { id, status: o.status }, data: { status: 'cancelled', replacedBy: dto.replacedBy } }));
+    return this.prisma.order.findUniqueOrThrow({ where: { id } });
   }
 
+  // Raqam "max + 1": shu prefiks uchun tranzaksiya oxirigacha qulf olinadi, parallel tasdiqlar navbat bilan raqam oladi
   private async nextOrderNumber(tx: Tx, type: OrderType) {
     const prefix = `${ORDER_PREFIX[type]}-${today().getUTCFullYear()}/`;
+    await tx.$queryRaw`SELECT 1 FROM pg_advisory_xact_lock(hashtext(${prefix}))`;
     const rows = await tx.order.findMany({ where: { number: { startsWith: prefix } }, select: { number: true } });
     const max = rows.reduce((m, r) => Math.max(m, Number(r.number.slice(prefix.length).split('-')[0]) || 0), 0);
     return `${prefix}${String(max + 1).padStart(3, '0')}`;
@@ -464,7 +481,8 @@ export class EventsService implements OnApplicationBootstrap {
   async submitReport(id: string, dto: z.infer<typeof submitReportSchema>) {
     const r = await this.prisma.report.findUniqueOrThrow({ where: { id } });
     if (r.status !== 'due' && r.status !== 'returned') throw new BadRequestException('Hisobot allaqachon topshirilgan');
-    return this.prisma.report.update({ where: { id }, data: { ...dto, status: 'submitted', submittedAt: today() } });
+    claimed(await this.prisma.report.updateMany({ where: { id, status: r.status }, data: { ...dto, status: 'submitted', submittedAt: today() } }));
+    return this.prisma.report.findUniqueOrThrow({ where: { id } });
   }
 
   async reviewReport(id: string, accept: boolean) {
@@ -472,7 +490,8 @@ export class EventsService implements OnApplicationBootstrap {
       const r = await tx.report.findUniqueOrThrow({ where: { id } });
       if (r.status !== 'submitted') throw new BadRequestException('Faqat topshirilgan hisobot ko‘rib chiqiladi');
       if (accept && r.eventId) await this.requireDocs(tx, r.eventId);
-      const updated = await tx.report.update({ where: { id }, data: { status: accept ? 'accepted' : 'returned' } });
+      claimed(await tx.report.updateMany({ where: { id, status: 'submitted' }, data: { status: accept ? 'accepted' : 'returned' } }));
+      const updated = await tx.report.findUniqueOrThrow({ where: { id } });
       if (accept && r.eventId) {
         await tx.event.updateMany({ where: { id: r.eventId, status: { in: ['active', 'report_due'] } }, data: { status: 'closed' } });
       }

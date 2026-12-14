@@ -1,6 +1,7 @@
 import { BadRequestException, Injectable, NotFoundException } from '@nestjs/common';
 import { z } from 'zod';
 import { monthRange, today, ymd } from '../common/dates.js';
+import { claimed } from '../common/transition.js';
 import type { TimesheetStatus } from '../generated/prisma/enums.js';
 import { PrismaService } from '../prisma/prisma.service.js';
 import type { attendanceQuery, checklistListQuery, createChecklistSchema, signalListQuery } from './hr.schemas.js';
@@ -95,7 +96,8 @@ export class WorkforceService {
   async setTimesheetStatus(month: string, status: TimesheetStatus) {
     const t = await this.prisma.timesheet.findUniqueOrThrow({ where: { month } });
     if (!TIMESHEET_NEXT[t.status].includes(status)) throw new BadRequestException(`Tabel: ${t.status} → ${status} o'tish mumkin emas`);
-    return this.prisma.timesheet.update({ where: { month }, data: { status } });
+    claimed(await this.prisma.timesheet.updateMany({ where: { month, status: t.status }, data: { status } }));
+    return this.prisma.timesheet.findUniqueOrThrow({ where: { month } });
   }
 
   // ---------- Bugungi tasdiqlar (frontend pendingApprovals o'rniga — bazadan hisoblanadi) ----------

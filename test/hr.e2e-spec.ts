@@ -193,6 +193,23 @@ describe('HR (e2e)', () => {
     expect(l1.body.approvedL2ById).toBeNull();
   });
 
+  it('parallel so‘rovlar: bitta hodisani ikki kishi tasdiqlasa — bittasi o‘tadi; buyruq raqamlari takrorlanmaydi', async () => {
+    const mk = async (start: number) => {
+      const c = await http().post('/api/hr/events').set(as('dilshod')).send({ employeeId: emp('otabek'), type: 'trip', start: day(start), end: day(start), place: 'Buxoro', purpose: 'Test' }).expect(201);
+      created.events.push(c.body.id);
+      return c.body.id as string;
+    };
+    const [x, y] = [await mk(80), await mk(82)];
+
+    const race = await Promise.all([x, x].map((id, i) => http().post(`/api/hr/events/${id}/approve`).set(as(i ? 'malika' : 'dilshod'))));
+    expect(race.filter((r) => r.status === 201)).toHaveLength(1);
+    expect(race.find((r) => r.status !== 201)?.status).toBeOneOf([400, 409]);
+
+    await http().post(`/api/hr/events/${y}/approve`).set(as('dilshod')).expect(201);
+    const [ox, oy] = await Promise.all([x, y].map((id) => http().post(`/api/hr/events/${id}/approve`).set(as('aziz')).expect(201)));
+    expect(ox.body.order.number).not.toBe(oy.body.order.number);
+  });
+
   it('kunlik holat yangilash ishlaydi', async () => {
     const r = await app.get(EventsService).refreshStatuses();
     expect(typeof r.reportDue).toBe('number');
