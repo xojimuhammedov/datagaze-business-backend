@@ -1,6 +1,6 @@
 # Frontend: Buyruqlar va Bugungi ishlar API'ga
 
-Status: ready-for-agent
+Status: resolved
 Blocked by: 02, 03
 
 Spec: `../spec.md` (Q17, Q18, Q21)
@@ -21,3 +21,19 @@ Repo: `datagaze-business`. Feature papka va hook tuzilishi — mavjud `pages/hr/
 - HR mas'ulda "Imzolash" tugmasi yo'q.
 - `grep -rn "approvalsFor\|pendingApprovals" src` — faqat 11-tiketda o'chiriladigan joylar qoladi yoki hech narsa.
 - `npm run build` xatosiz.
+
+## Comments
+
+**2026-12-14 — bajarildi (`datagaze-business` `hr-zanjir`).** Butun zanjir rol almashtirgich bilan mahalliy backendda brauzerda sinab ko'rildi:
+
+- Xodim ta'til so'rovini yaratdi.
+- Bo'lim boshlig'i Bugungi ishlar sahifasidan 1-tasdiqni berdi.
+- CEO 2-tasdiqni berdi va buyruq yaratildi.
+- HR buyruq matnini tahrirlab, "tekshirildi" deb belgiladi. HR mas'ulda "Imzolash" tugmasi yo'q.
+- CEO buyruqni Buyruqlar sahifasidan imzoladi va hodisa "Faol" holatiga o'tdi.
+- Hodisa oynasida buyruq raqami bosilganda buyruq oynasi ochildi.
+
+Qo'shimcha:
+- **Hodisa qatoridagi tugmalar.** Bugungi ishlarda hodisa qatori `EventDecision` ga `canApprove` va `canReject` ni `true` qilib beradi. Server ro'yxatga faqat actor tasdiqlay oladigan hodisalarni qo'yadi, rad etish huquqi ham xuddi shu.
+- **Menyudagi "Buyruqlar" soni** — `/hr/approvals` dagi buyruqlar soni, ya'ni shu actor bajaradigan buyruqlar.
+- **Ishlatilmay qolgan kod o'chirildi:** `cachedEmployees` helperi va mock `pendingApprovals`.
