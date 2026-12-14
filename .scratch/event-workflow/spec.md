@@ -37,10 +37,10 @@ Qoidalarni bazasiz test qilib bo'lmaydi.
 
 | Bosqich turi | Kim beradi |
 |---|---|
-| Rahbar | `approveL1: 'dept'` va hodisa egasi bilan bir bo'lim, yoki `approveL1: 'all'` |
-| HR | `approveL1: 'hr'` yoki `'all'` |
-| CEO (1-tasdiqda) | `approveL2: true` yoki `approveL1: 'all'` |
-| CEO (2-tasdiqda) | `approveL2: true` |
+| Bo'lim boshlig'i (`head`) | `approveL1: 'dept'` va hodisa egasi bilan bir bo'lim, yoki `approveL1: 'all'` |
+| HR (`hr`) | `approveL1: 'hr'` yoki `'all'` |
+| Rahbar / CEO (`ceo`, 1-tasdiqda) | `approveL2: true` yoki `approveL1: 'all'` |
+| Rahbar / CEO (`ceo`, 2-tasdiqda) | `approveL2: true` |
 
 Hamma holatda hodisa egasi o'z hodisasini tasdiqlay olmaydi.
 
