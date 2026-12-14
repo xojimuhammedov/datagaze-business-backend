@@ -41,7 +41,7 @@ import { DISMISSABLE, dismissTakesEffect, hireOrderEffect, isWorking, LEAVE_EVEN
 import { orderActions, orderText } from './order-templates.js';
 import { empBrief, empNoSalary, UPLOADS_DIR } from './staff.service.js';
 
-type Tx = Prisma.TransactionClient;
+export type Tx = Prisma.TransactionClient;
 type Db = PrismaService | Tx;
 
 const ORDER_PREFIX: Record<OrderType, string> = {
@@ -568,18 +568,28 @@ export class EventsService implements OnApplicationBootstrap {
     const o = await this.orderFor(id, a);
     if (o.status === 'cancelled') throw new BadRequestException('Buyruq allaqachon bekor qilingan');
     if (!orderActions(a, o.status).canCancel) forbid();
-    if (o.type === 'dismiss') {
+    if (o.type === 'dismiss' || o.type === 'hire') {
       const emp = await this.prisma.employee.findUniqueOrThrow({ where: { id: o.employeeId }, select: { status: true } });
-      if (emp.status === 'dismissed') throw new ConflictException("Xodim allaqachon ishdan bo'shagan — buyruqni bekor qilib bo'lmaydi");
+      if (o.type === 'dismiss' && emp.status === 'dismissed') throw new ConflictException("Xodim allaqachon ishdan bo'shagan — buyruqni bekor qilib bo'lmaydi");
+      // Imzolangan ishga qabul: xodim allaqachon ishlayapti — bekor qilish uning holatini qaytarmaydi
+      if (o.type === 'hire' && o.applicationId && emp.status !== 'pending_hire') throw new ConflictException("Xodim allaqachon ishga qabul qilingan — buyruqni bekor qilib bo'lmaydi");
     }
     return this.prisma.$transaction(async (tx) => {
       claimed(await tx.order.updateMany({ where: { id, status: o.status }, data: { status: 'cancelled', replacedBy: dto.replacedBy } }));
-      // Ishga qabul bekor: xodim "Qabul bekor qilindi" (Q36). TODO(07): bog'liq ariza → offer
-      if (o.type === 'hire') await this.applyHireEffect(tx, o.employeeId, 'cancelled');
-      // Bo'shatish bekor: offboarding cheklisti ham bekor (Q11)
-      if (o.type === 'dismiss') await tx.checklist.updateMany({ where: { orderId: id, status: 'in_progress' }, data: { status: 'cancelled' } });
+      // Ishga qabul bekor: xodim "Qabul bekor qilindi" (Q36), vakansiyaga ariza → offer (Q9)
+      if (o.type === 'hire') {
+        await this.applyHireEffect(tx, o.employeeId, 'cancelled');
+        if (o.applicationId) await tx.application.updateMany({ where: { id: o.applicationId, status: 'hired' }, data: { status: 'offer' } });
+      }
+      // Bog'liq cheklist (offboarding — bo'shatish, onboarding — ishga qabul) ham bekor (Q11)
+      await tx.checklist.updateMany({ where: { orderId: id, status: 'in_progress' }, data: { status: 'cancelled' } });
       return tx.order.findUniqueOrThrow({ where: { id } });
     });
+  }
+
+  // Buyruq qoralamasi: raqam (prefiks qulfi bilan) va shablon matni — bo'shatish va "Ishga olindi" uchun umumiy
+  async draftOrder(tx: Tx, o: { type: OrderType; employeeId: string; date: Date; applicationId?: string }) {
+    return tx.order.create({ data: { ...o, text: await this.orderDraft(tx, o), number: await this.nextOrderNumber(tx, o.type) } });
   }
 
   private async applyHireEffect(tx: Tx, employeeId: string, event: 'signed' | 'cancelled') {
@@ -601,8 +611,7 @@ export class EventsService implements OnApplicationBootstrap {
       await tx.$queryRaw`SELECT 1 FROM pg_advisory_xact_lock(hashtext(${`dismiss:${employeeId}`}))`;
       const open = await tx.order.findFirst({ where: { employeeId, type: 'dismiss', status: { in: ['draft', 'reviewed', 'signed'] } }, select: { number: true } });
       if (open) throw new ConflictException(`Ishdan bo'shatish buyrug'i allaqachon bor: ${open.number}`);
-      const base = { type: 'dismiss' as const, employeeId, date: dto.date };
-      const order = await tx.order.create({ data: { ...base, text: await this.orderDraft(tx, base), number: await this.nextOrderNumber(tx, 'dismiss') } });
+      const order = await this.draftOrder(tx, { type: 'dismiss', employeeId, date: dto.date });
       await tx.checklist.create({
         data: {
           employeeId,

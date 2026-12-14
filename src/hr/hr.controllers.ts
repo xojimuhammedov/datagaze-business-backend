@@ -181,13 +181,13 @@ export class RecruitingController {
   }
 
   @Get('candidates')
-  candidates(@Query({ schema: H.candidateListQuery }) q: I<typeof H.candidateListQuery>) {
-    return this.rec.candidates(q);
+  candidates(@Query({ schema: H.candidateListQuery }) q: I<typeof H.candidateListQuery>, @Actor(ActorAccessPipe) a: ActorAccess) {
+    return this.rec.candidates(q, a);
   }
 
   @Get('candidates/:id')
-  candidate(@Param('id', { schema: idParam }) id: string) {
-    return this.rec.candidate(id);
+  candidate(@Param('id', { schema: idParam }) id: string, @Actor(ActorAccessPipe) a: ActorAccess) {
+    return this.rec.candidate(id, a);
   }
 
   @Post('candidates')
@@ -211,13 +211,20 @@ export class RecruitingController {
   @Post('applications/:id/status')
   applicationStatus(@Param('id', { schema: idParam }) id: string, @Body({ schema: H.applicationStatusSchema }) body: I<typeof H.applicationStatusSchema>, @Actor(ActorAccessPipe) a: ActorAccess) {
     requireCandidateEditor(a);
-    return this.rec.setApplicationStatus(id, body);
+    return this.rec.setApplicationStatus(id, body, a);
+  }
+
+  // "Ishga olindi" (Q2, Q10): xodim "Qabul kutilmoqda" + ishga qabul buyrug'i qoralamasi + onboarding; javob — buyruq
+  @Post('applications/:id/hire')
+  hire(@Param('id', { schema: idParam }) id: string, @Body({ schema: H.hireSchema }) body: I<typeof H.hireSchema>, @Actor(ActorAccessPipe) a: ActorAccess) {
+    requireCandidateEditor(a);
+    return this.rec.hire(id, body, a);
   }
 
   @Post('applications/:id/interviews')
   createInterview(@Param('id', { schema: idParam }) id: string, @Body({ schema: H.createInterviewSchema }) body: I<typeof H.createInterviewSchema>, @Actor(ActorAccessPipe) a: ActorAccess) {
     requireCandidateEditor(a);
-    return this.rec.createInterview(id, body);
+    return this.rec.createInterview(id, body, a);
   }
 
   @Patch('interviews/:id')
@@ -227,8 +234,19 @@ export class RecruitingController {
   }
 
   @Get('inbox')
-  inbox() {
-    return this.rec.inbox();
+  inbox(@Actor(ActorAccessPipe) a: ActorAccess) {
+    return this.rec.inbox(a);
+  }
+
+  @Post('inbox/:id/candidate')
+  inboxCandidate(@Param('id', { schema: idParam }) id: string, @Body({ schema: H.inboxCandidateSchema }) body: I<typeof H.inboxCandidateSchema>, @Actor(ActorAccessPipe) a: ActorAccess) {
+    return this.rec.inboxCandidate(id, body, a);
+  }
+
+  // "Rezyume emas"
+  @Post('inbox/:id/ignore')
+  inboxIgnore(@Param('id', { schema: idParam }) id: string, @Actor(ActorAccessPipe) a: ActorAccess) {
+    return this.rec.inboxIgnore(id, a);
   }
 }
 

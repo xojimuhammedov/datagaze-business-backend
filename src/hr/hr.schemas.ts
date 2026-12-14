@@ -117,6 +117,8 @@ export const createCandidateSchema = z.object({
   sourceId: zId.optional(),
 });
 export type CreateCandidate = z.infer<typeof createCandidateSchema>;
+// Kiruvchi xabardan nomzod (Q32)
+export const inboxCandidateSchema = createCandidateSchema;
 export const updateCandidateSchema = createCandidateSchema.omit({ vacancyId: true, sourceId: true }).extend({ isReserve: z.boolean() }).partial();
 
 export const createApplicationSchema = z.object({ candidateId: zId, vacancyId: zId, sourceId: zId.optional() });
@@ -127,6 +129,16 @@ export const applicationStatusSchema = z.object({
   score: z.number().int().min(0).max(100).optional(),
   summary: z.string().optional(),
 });
+// "Ishga olindi" (Q10): bo'lim va lavozim vakansiyadan; kontaktlar nomzoddan oldindan to'ldiriladi; maosh — faqat salary: 'edit'
+export const hireSchema = z
+  .object({
+    startDate: zDate,
+    probationEnd: zDate.nullable().optional(),
+    salary: zMoney.optional(),
+    phone: zText,
+    email: z.email(),
+  })
+  .refine((v) => !v.probationEnd || v.probationEnd >= v.startDate, { message: 'Sinov muddati boshlash sanasidan keyin tugashi kerak', path: ['probationEnd'] });
 export const createInterviewSchema = z.object({ at: zDateTime, format: zText, participantIds: z.array(zEmpId).min(1) });
 export const updateInterviewSchema = z.object({ at: zDateTime, result: z.string(), rating: z.number().int().min(1).max(5) }).partial();
 
@@ -218,7 +230,7 @@ export const submitReportSchema = z.object({ text: zText }); // fayllar — POST
 // ---------- Signal / cheklist / davomat / tabel ----------
 export const signalListQuery = z.object({ open: z.stringbool().optional(), employeeId: zEmpId.optional() });
 export const closeSignalSchema = z.object({ note: z.string().optional() });
-export const checklistListQuery = z.object({ kind: z.enum(['onboarding', 'offboarding']).optional(), status: z.enum(['in_progress', 'done']).optional() });
+export const checklistListQuery = z.object({ kind: z.enum(['onboarding', 'offboarding']).optional(), status: z.enum(['in_progress', 'done', 'cancelled']).optional() });
 export const createChecklistSchema = z.object({
   employeeId: zEmpId,
   kind: z.enum(['onboarding', 'offboarding']),

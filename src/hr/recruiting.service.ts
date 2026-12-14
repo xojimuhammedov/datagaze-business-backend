@@ -1,14 +1,20 @@
-import { BadRequestException, Injectable, NotFoundException } from '@nestjs/common';
+import { BadRequestException, ConflictException, Injectable, NotFoundException } from '@nestjs/common';
 import { z } from 'zod';
-import { type ActorAccess, forbid, hideSalary, requireCan, stripSalaryInput } from '../common/access.js';
-import { today } from '../common/dates.js';
+import { type ActorAccess, canValue, forbid, hideSalary, requireCan, stripSalaryInput } from '../common/access.js';
+import { addDays, today } from '../common/dates.js';
+import { claimed } from '../common/transition.js';
+import type { ApplicationStatus } from '../generated/prisma/enums.js';
 import { PrismaService } from '../prisma/prisma.service.js';
+import { applicationActions, canInterview, canMove, candidateInReserve } from './application-workflow.js';
+import { EventsService, type Tx } from './events.service.js';
 import type {
   applicationStatusSchema,
   candidateListQuery,
   CreateCandidate,
   createApplicationSchema,
   createInterviewSchema,
+  hireSchema,
+  inboxCandidateSchema,
   CreateVacancy,
   updateCandidateSchema,
   updateInterviewSchema,
@@ -18,15 +24,21 @@ import type {
 } from './hr.schemas.js';
 import { empBrief } from './staff.service.js';
 
+// Ariza ichidagi nomzod — kutgan maoshsiz (u faqat GET /candidates/:id da, maosh huquqi bilan)
 const appInclude = {
-  candidate: true,
+  candidate: { omit: { expectedSalary: true } },
+  vacancy: { select: { id: true, title: true, departmentId: true, positionId: true, threshold: true, status: true } },
+  orders: { select: { id: true, number: true, status: true, employeeId: true }, orderBy: { createdAt: 'desc' } },
   source: true,
   interviews: { orderBy: { at: 'asc' }, include: { participants: empBrief } },
 } as const;
 
 @Injectable()
 export class RecruitingService {
-  constructor(private readonly prisma: PrismaService) {}
+  constructor(
+    private readonly prisma: PrismaService,
+    private readonly events: EventsService,
+  ) {}
 
   // ---------- Vakansiyalar ----------
   async vacancies(q: z.infer<typeof vacancyListQuery>, a: ActorAccess) {
@@ -68,7 +80,7 @@ export class RecruitingService {
     });
     if (!v) throw new NotFoundException('Vakansiya topilmadi');
     if (a.scope === 'dept' && v.departmentId !== a.departmentId) forbid();
-    return hideSalary(a, v);
+    return { ...hideSalary(a, v), applications: v.applications.map((x) => this.withActions(a, x)) };
   }
 
   // Lavozim tanlangan bo'limga tegishli bo'lishi kerak; nom kerak bo'lsa qaytaradi
@@ -138,24 +150,53 @@ export class RecruitingService {
   }
 
   // ---------- Nomzodlar ----------
-  candidates(q: z.infer<typeof candidateListQuery>) {
-    return this.prisma.candidate.findMany({
-      where: {
-        isReserve: q.reserve,
-        OR: q.q ? [{ fullName: { contains: q.q, mode: 'insensitive' } }, { skills: { has: q.q } }] : undefined,
-      },
-      include: { applications: { include: { vacancy: { select: { id: true, title: true } }, source: true }, orderBy: { createdAt: 'desc' } } },
-      orderBy: { createdAt: 'desc' },
-    });
+  // Nomzod bilan ishlash: candidate 'full' — o'zgartirish, 'propose' — taklif, null — faqat ko'rish
+  private editor = (a: ActorAccess) => canValue(a, 'candidate', ['full']);
+
+  // Bo'lim doirasi: faqat o'z bo'limi vakansiyalariga arizalar
+  private appScope(a: ActorAccess) {
+    return a.scope === 'dept' ? { vacancy: { departmentId: a.departmentId } } : {};
   }
 
-  async candidate(id: string) {
+  // Kutgan maosh — faqat maosh ko'rish huquqi bilan
+  private hideExpected<T extends { expectedSalary: bigint | null }>(a: ActorAccess, c: T): T | Omit<T, 'expectedSalary'> {
+    if (a.salary) return c;
+    const { expectedSalary: _hidden, ...rest } = c;
+    return rest;
+  }
+
+  private withActions<T extends { status: ApplicationStatus }>(a: ActorAccess, app: T) {
+    return { ...app, ...applicationActions(this.editor(a), app.status) };
+  }
+
+  async candidates(q: z.infer<typeof candidateListQuery>, a: ActorAccess) {
+    const scope = this.appScope(a);
+    const rows = await this.prisma.candidate.findMany({
+      where: {
+        isReserve: q.reserve,
+        // Bo'lim doirasida — faqat o'z bo'limi vakansiyasiga arizasi borlar
+        ...(a.scope === 'dept' ? { applications: { some: scope } } : {}),
+        OR: q.q ? [{ fullName: { contains: q.q, mode: 'insensitive' } }, { skills: { has: q.q } }] : undefined,
+      },
+      include: {
+        applications: {
+          where: scope,
+          include: { vacancy: { select: { id: true, title: true, threshold: true, departmentId: true } }, source: true },
+          orderBy: { createdAt: 'desc' },
+        },
+      },
+      orderBy: { createdAt: 'desc' },
+    });
+    return rows.map((c) => ({ ...this.hideExpected(a, c), applications: c.applications.map((x) => this.withActions(a, x)) }));
+  }
+
+  async candidate(id: string, a: ActorAccess) {
     const c = await this.prisma.candidate.findUnique({
       where: { id },
-      include: { applications: { include: { ...appInclude, vacancy: true }, orderBy: { createdAt: 'desc' } } },
+      include: { applications: { where: this.appScope(a), include: appInclude, orderBy: { createdAt: 'desc' } } },
     });
-    if (!c) throw new NotFoundException('Nomzod topilmadi');
-    return c;
+    if (!c || (a.scope === 'dept' && c.applications.length === 0)) throw new NotFoundException('Nomzod topilmadi');
+    return { ...this.hideExpected(a, c), applications: c.applications.map((x) => this.withActions(a, x)) };
   }
 
   createCandidate(dto: CreateCandidate) {
@@ -170,43 +211,64 @@ export class RecruitingService {
     return this.prisma.candidate.update({ where: { id }, data: dto });
   }
 
-  // ---------- Arizalar va suhbatlar ----------
+  // ---------- Vakansiyaga arizalar va suhbatlar ----------
   createApplication(dto: z.infer<typeof createApplicationSchema>) {
     return this.prisma.application.create({ data: { ...dto, createdAt: today() }, include: appInclude });
   }
 
-  async setApplicationStatus(id: string, dto: z.infer<typeof applicationStatusSchema>) {
+  private async appFor(id: string, a: ActorAccess) {
+    const app = await this.prisma.application.findUnique({ where: { id }, include: { vacancy: { select: { departmentId: true } } } });
+    if (!app || (a.scope === 'dept' && app.vacancy.departmentId !== a.departmentId)) throw new NotFoundException('Vakansiyaga ariza topilmadi');
+    return app;
+  }
+
+  // Nomzod rezervda — arizalaridan hisoblanadi
+  private async syncReserve(tx: Tx, candidateId: string) {
+    const apps = await tx.application.findMany({ where: { candidateId }, select: { status: true } });
+    await tx.candidate.update({ where: { id: candidateId }, data: { isReserve: candidateInReserve(apps.map((x) => x.status)) } });
+  }
+
+  private async appView(id: string, a: ActorAccess) {
+    return this.withActions(a, await this.prisma.application.findUniqueOrThrow({ where: { id }, include: appInclude }));
+  }
+
+  // O'tishlar jadvali (Q24): interview — suhbat yaratilganda, hired — "Ishga olindi" orqali
+  async setApplicationStatus(id: string, dto: z.infer<typeof applicationStatusSchema>, a: ActorAccess) {
+    const app = await this.appFor(id, a);
+    if (!canMove(app.status, dto.status)) throw new BadRequestException(`Vakansiyaga ariza: ${app.status} → ${dto.status} o'tish mumkin emas`);
+    // Qo'lda baholash (Q31): ball va izoh majburiy
+    if (dto.status === 'scored' && (dto.score == null || !dto.summary?.trim())) throw new BadRequestException('Baholashda ball (0–100) va izoh majburiy');
     if (dto.status === 'reserve') {
       if (!dto.rejectReason) throw new BadRequestException('Rezervga o‘tkazishda sabab majburiy');
       const r = await this.prisma.rejectReason.findFirst({ where: { name: dto.rejectReason, isActive: true }, select: { id: true } });
       if (!r) throw new BadRequestException('Rad etish sababi spravochnikda yo‘q yoki faol emas');
     }
-    return this.prisma.$transaction(async (tx) => {
-      const app = await tx.application.update({
-        where: { id },
-        data: {
-          status: dto.status,
-          rejectReason: dto.status === 'reserve' ? dto.rejectReason : null,
-          rejectComment: dto.status === 'reserve' ? (dto.rejectComment ?? null) : null,
-          ...(dto.score != null ? { score: dto.score } : {}),
-          ...(dto.summary ? { summary: dto.summary } : {}),
-        },
-        include: appInclude,
-      });
-      if (dto.status === 'reserve') await tx.candidate.update({ where: { id: app.candidateId }, data: { isReserve: true } });
-      if (dto.status === 'hired') await tx.candidate.update({ where: { id: app.candidateId }, data: { isReserve: false } });
-      return app;
+    await this.prisma.$transaction(async (tx) => {
+      claimed(
+        await tx.application.updateMany({
+          where: { id, status: app.status },
+          data: {
+            status: dto.status,
+            rejectReason: dto.status === 'reserve' ? dto.rejectReason : null,
+            rejectComment: dto.status === 'reserve' ? (dto.rejectComment ?? null) : null,
+            ...(dto.status === 'scored' ? { score: dto.score, summary: dto.summary?.trim() } : {}),
+          },
+        }),
+      );
+      await this.syncReserve(tx, app.candidateId);
     });
+    return this.appView(id, a);
   }
 
-  createInterview(applicationId: string, dto: z.infer<typeof createInterviewSchema>) {
+  async createInterview(applicationId: string, dto: z.infer<typeof createInterviewSchema>, a: ActorAccess) {
+    const app = await this.appFor(applicationId, a);
+    if (!canInterview(app.status)) throw new BadRequestException("Suhbat faqat saralangan (shortlisted) arizaga belgilanadi");
     return this.prisma.$transaction(async (tx) => {
-      const iv = await tx.interview.create({
+      if (app.status === 'shortlisted') claimed(await tx.application.updateMany({ where: { id: applicationId, status: 'shortlisted' }, data: { status: 'interview' } }));
+      return tx.interview.create({
         data: { applicationId, at: dto.at, format: dto.format, participants: { connect: dto.participantIds.map((id) => ({ id })) } },
         include: { participants: empBrief },
       });
-      await tx.application.update({ where: { id: applicationId }, data: { status: 'interview' } });
-      return iv;
     });
   }
 
@@ -214,7 +276,88 @@ export class RecruitingService {
     return this.prisma.interview.update({ where: { id }, data: dto, include: { participants: empBrief } });
   }
 
-  inbox() {
-    return this.prisma.inboundMessage.findMany({ orderBy: { receivedAt: 'desc' } });
+  // ---------- "Ishga olindi" (Q2, Q10, ADR-0002) ----------
+  // Bitta tranzaksiyada: ariza offer → hired, xodim "Qabul kutilmoqda" (bo'lim va lavozim vakansiyadan),
+  // ishga qabul buyrug'i qoralamasi (arizaga bog'langan), onboarding cheklisti. Xodim buyruq imzolangach "Sinov muddatida"
+  async hire(id: string, dto: z.infer<typeof hireSchema>, a: ActorAccess) {
+    if (dto.salary !== undefined && a.salary !== 'edit') forbid();
+    const app = await this.prisma.application.findUnique({ where: { id }, include: { candidate: true, vacancy: true } });
+    if (!app || (a.scope === 'dept' && app.vacancy.departmentId !== a.departmentId)) throw new NotFoundException('Vakansiyaga ariza topilmadi');
+    if (app.status !== 'offer') throw new ConflictException('"Ishga olindi" faqat taklif bosqichidagi arizaga');
+    const { candidate: c, vacancy: v } = app;
+    const orderId = await this.prisma.$transaction(async (tx) => {
+      claimed(await tx.application.updateMany({ where: { id, status: 'offer' }, data: { status: 'hired' } }));
+      const person = {
+        fullName: c.fullName,
+        departmentId: v.departmentId,
+        positionId: v.positionId,
+        hiredAt: dto.startDate,
+        probationEnd: dto.probationEnd,
+        phone: dto.phone,
+        email: dto.email,
+        status: 'pending_hire' as const,
+        statusBeforeLeave: null,
+        salary: dto.salary ?? null,
+      };
+      // Avval bekor qilingan ishga qabul (Q36) — o'sha xodim yozuvi qayta ishlatiladi
+      const prev = await tx.order.findFirst({
+        where: { applicationId: id, type: 'hire', status: 'cancelled', employee: { status: 'hire_cancelled' } },
+        orderBy: { createdAt: 'desc' },
+        select: { employeeId: true },
+      });
+      const emp = prev
+        ? await tx.employee.update({ where: { id: prev.employeeId }, data: person })
+        : await tx.employee.create({ data: person });
+      if (dto.salary !== undefined) await tx.salaryHistory.create({ data: { employeeId: emp.id, date: dto.startDate, amount: dto.salary, reason: 'hire' } });
+      const order = await this.events.draftOrder(tx, { type: 'hire', employeeId: emp.id, date: dto.startDate, applicationId: id });
+      await tx.checklist.create({
+        data: {
+          employeeId: emp.id,
+          kind: 'onboarding',
+          orderId: order.id,
+          items: {
+            create: [
+              { position: 0, title: 'Mehnat shartnomasini rasmiylashtirish', owner: "HR mas'ul", due: dto.startDate },
+              { position: 1, title: 'Ish joyi va kompyuter tayyorlash', owner: 'Texnik yordam', due: dto.startDate },
+              { position: 2, title: 'Korporativ email va akkauntlar', owner: 'Admin', due: dto.startDate },
+              { position: 3, title: "Xavfsizlik bo'yicha yo'riqnoma", owner: "HR mas'ul", due: addDays(dto.startDate, 2) },
+              { position: 4, title: 'Mentor bilan tanishuv', owner: "Bo'lim boshlig'i", due: addDays(dto.startDate, 2) },
+              { position: 5, title: '30 kunlik reja va maqsadlar', owner: "Bo'lim boshlig'i", due: addDays(dto.startDate, 7) },
+            ],
+          },
+        },
+      });
+      await this.syncReserve(tx, c.id);
+      return order.id;
+    });
+    return this.prisma.order.findUniqueOrThrow({ where: { id: orderId }, include: { employee: { select: { id: true, fullName: true, status: true } } } });
+  }
+
+  // ---------- Kiruvchi xabarlar (Q32) ----------
+  inbox(a: ActorAccess) {
+    if (!this.editor(a)) forbid();
+    return this.prisma.inboundMessage.findMany({ orderBy: { receivedAt: 'desc' }, include: { candidate: { select: { id: true, fullName: true } } } });
+  }
+
+  // Xabardan nomzod (ixtiyoriy — vakansiyaga ariza bilan); xabar "qayta ishlangan"
+  async inboxCandidate(id: string, dto: z.infer<typeof inboxCandidateSchema>, a: ActorAccess) {
+    if (!this.editor(a)) forbid();
+    const m = await this.prisma.inboundMessage.findUnique({ where: { id } });
+    if (!m) throw new NotFoundException('Xabar topilmadi');
+    return this.prisma.$transaction(async (tx) => {
+      const { vacancyId, sourceId, ...data } = dto;
+      const c = await tx.candidate.create({
+        data: { ...data, applications: vacancyId ? { create: { vacancyId, sourceId, createdAt: today() } } : undefined },
+      });
+      claimed(await tx.inboundMessage.updateMany({ where: { id, status: { in: ['failed', 'parsed'] }, candidateId: null }, data: { status: 'processed', candidateId: c.id } }));
+      return c;
+    });
+  }
+
+  // "Rezyume emas"
+  async inboxIgnore(id: string, a: ActorAccess) {
+    if (!this.editor(a)) forbid();
+    claimed(await this.prisma.inboundMessage.updateMany({ where: { id, status: { in: ['failed', 'parsed'] }, candidateId: null }, data: { status: 'ignored' } }));
+    return this.prisma.inboundMessage.findUniqueOrThrow({ where: { id } });
   }
 }

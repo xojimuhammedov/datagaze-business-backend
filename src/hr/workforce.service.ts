@@ -1,4 +1,4 @@
-import { BadRequestException, Injectable, NotFoundException } from '@nestjs/common';
+import { BadRequestException, ConflictException, Injectable, NotFoundException } from '@nestjs/common';
 import { type ActorAccess, canValue, deptScope, forbid, isAdmin, requireCan, requireInScope } from '../common/access.js';
 import { z } from 'zod';
 import { monthRange, today, ymd } from '../common/dates.js';
@@ -84,8 +84,13 @@ export class WorkforceService {
   // ---------- Cheklistlar ----------
   checklists(q: z.infer<typeof checklistListQuery>, a: ActorAccess) {
     return this.prisma.checklist.findMany({
-      where: { kind: q.kind, status: q.status, ...this.scopeWhere(a) },
-      include: { employee: { ...empNoSalary, include: { position: { select: { name: true } } } }, items: { orderBy: { position: 'asc' } } },
+      // Bekor qilingan (buyrug'i bekor) — faqat aniq so'ralsa
+      where: { kind: q.kind, status: q.status ?? { not: 'cancelled' }, ...this.scopeWhere(a) },
+      include: {
+        employee: { ...empNoSalary, include: { position: { select: { name: true } }, department: { select: { name: true } } } },
+        order: { select: { id: true, number: true, status: true } },
+        items: { orderBy: { position: 'asc' } },
+      },
       orderBy: { createdAt: 'desc' },
     });
   }
@@ -110,8 +115,9 @@ export class WorkforceService {
   // Band belgilanadi; hammasi bajarilsa cheklist yopiladi
   async setItemDone(itemId: string, done: boolean, a: ActorAccess) {
     requireChecklistEditor(a);
-    const item = await this.prisma.checklistItem.findUnique({ where: { id: itemId }, select: { checklist: { select: { employeeId: true } } } });
+    const item = await this.prisma.checklistItem.findUnique({ where: { id: itemId }, select: { checklist: { select: { employeeId: true, status: true } } } });
     if (!item) throw new NotFoundException('Cheklist bandi topilmadi');
+    if (item.checklist.status === 'cancelled') throw new ConflictException('Cheklist bekor qilingan');
     await this.employeeInScope(a, item.checklist.employeeId);
     return this.prisma.$transaction(async (tx) => {
       const item = await tx.checklistItem.update({ where: { id: itemId }, data: { done } });
