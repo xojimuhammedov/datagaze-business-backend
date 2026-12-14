@@ -4,7 +4,7 @@ import { randomUUID } from 'node:crypto';
 import { mkdir, unlink, writeFile } from 'node:fs/promises';
 import { join } from 'node:path';
 import { z } from 'zod';
-import { type ActorAccess, canApproveEvent, canRejectEvent, canSeeEvent, eventScopeWhere, forbid, isAdmin } from '../common/access.js';
+import { type ActorAccess, actorFromRow, forbid, isAdmin } from '../common/access.js';
 import { addDays, today, ymd } from '../common/dates.js';
 import type { EventTypeConfig, Prisma } from '../generated/prisma/client.js';
 import type { EventStatus, EventType, OrderType } from '../generated/prisma/enums.js';
@@ -19,7 +19,20 @@ import type {
   submitReportSchema,
   UpdateEvent,
 } from './hr.schemas.js';
-import { ORDER_EVENT_TYPES } from './settings.service.js';
+import {
+  actions,
+  advance,
+  canSee,
+  cancelEffects,
+  FINAL_STATUSES,
+  fillsStage,
+  inScope,
+  pendingStage,
+  scopeWhere,
+  type Stage,
+  stageKind,
+  type WorkflowEvent,
+} from './event-workflow.js';
 import { empBrief, UPLOADS_DIR } from './staff.service.js';
 
 type Tx = Prisma.TransactionClient;
@@ -30,8 +43,6 @@ const ORDER_PREFIX: Record<OrderType, string> = {
 };
 
 const DAY = 86_400_000;
-const FINAL: EventStatus[] = ['closed', 'rejected', 'cancelled'];
-const REJECTABLE: EventStatus[] = ['draft', 'submitted', 'approved_l1'];
 
 // ---------- Hodisa fayllari ----------
 const EVENT_DIR = join(UPLOADS_DIR, 'events');
@@ -68,8 +79,24 @@ const detailInclude = {
   rejectedBy: empBrief,
 } as const;
 
-type EventWithEmployee = { status: EventStatus; type: EventType; employeeId: string; employee: { departmentId: string } };
-const ref = (e: EventWithEmployee) => ({ status: e.status, type: e.type, employeeId: e.employeeId, employeeDeptId: e.employee.departmentId });
+type EventRow = {
+  status: EventStatus;
+  type: EventType;
+  employeeId: string;
+  createdById: string | null;
+  approvedL1ById: string | null;
+  employee: { departmentId: string };
+};
+const wf = (e: EventRow): WorkflowEvent => ({
+  status: e.status,
+  type: e.type,
+  employeeId: e.employeeId,
+  employeeDeptId: e.employee.departmentId,
+  createdById: e.createdById,
+  approvedL1ById: e.approvedL1ById,
+});
+type Activatable = { id: string; type: EventType; employeeId: string; end: Date; days: number };
+const withDept = { employee: { select: { departmentId: true } } } as const;
 
 @Injectable()
 export class EventsService implements OnApplicationBootstrap {
@@ -117,7 +144,7 @@ export class EventsService implements OnApplicationBootstrap {
     const rows = await this.prisma.event.findMany({
       where: {
         AND: [
-          eventScopeWhere(a),
+          scopeWhere(a),
           {
             employeeId: q.employeeId,
             employee: q.departmentId ? { departmentId: q.departmentId } : undefined,
@@ -132,24 +159,46 @@ export class EventsService implements OnApplicationBootstrap {
       include: listInclude,
       orderBy: { start: 'desc' },
     });
-    const out = rows.map((e) => this.view(e, a));
+    const cfgs = await this.configs();
+    const out = rows.map((e) => this.view(e, a, this.cfgOf(cfgs, e.type)));
     return q.pendingMine ? out.filter((e) => e.canApprove) : out;
   }
 
   async event(id: string, a: ActorAccess) {
     const e = await this.prisma.event.findUnique({ where: { id }, include: detailInclude });
     if (!e) throw new NotFoundException('Hodisa topilmadi');
-    if (!canSeeEvent(a, ref(e)) && e.createdById !== a.id) forbid();
-    return this.view(e, a);
+    if (!canSee(a, wf(e))) forbid();
+    return this.view(e, a, await this.typeConfig(e.type));
   }
 
-  private view<T extends EventWithEmployee>(e: T, a: ActorAccess) {
-    return { ...e, canApprove: canApproveEvent(a, ref(e)), canReject: canRejectEvent(a, ref(e)) };
+  private view<T extends EventRow>(e: T, a: ActorAccess, cfg: EventTypeConfig) {
+    const can = actions(a, wf(e), cfg);
+    return { ...e, canApprove: can.canApprove, canReject: can.canReject };
   }
 
   private async detail(id: string, a: ActorAccess, db: Db = this.prisma) {
     const e = await db.event.findUniqueOrThrow({ where: { id }, include: detailInclude });
-    return this.view(e, a);
+    return this.view(e, a, await this.typeConfig(e.type, db));
+  }
+
+  // Barcha tur sozlamalari bir so'rovda (ro'yxat uchun)
+  private async configs(db: Db = this.prisma) {
+    return new Map((await db.eventTypeConfig.findMany()).map((c) => [c.type, c]));
+  }
+
+  private cfgOf(cfgs: Map<EventType, EventTypeConfig>, type: EventType) {
+    const c = cfgs.get(type);
+    if (!c) throw new BadRequestException(`Hodisa turi sozlanmagan: ${type}`);
+    return c;
+  }
+
+  // Tasdiqlay oladigan bo'lishi mumkin bo'lgan xodimlar: ishlayotgan, faol rolli
+  private async approvers(db: Db): Promise<ActorAccess[]> {
+    const rows = await db.employee.findMany({
+      where: { status: { not: 'dismissed' }, role: { isActive: true } },
+      select: { id: true, departmentId: true, status: true, role: true },
+    });
+    return rows.map(actorFromRow);
   }
 
   private requireFields(type: EventType, v: { title?: string | null; place?: string | null; purpose?: string | null; end?: Date | null }) {
@@ -174,7 +223,7 @@ export class EventsService implements OnApplicationBootstrap {
       where: {
         employeeId: e.employeeId,
         id: e.id ? { not: e.id } : undefined,
-        status: { notIn: ['draft', ...FINAL] },
+        status: { notIn: ['draft', ...FINAL_STATUSES] },
         start: { lte: e.end },
         end: { gte: e.start },
       },
@@ -189,7 +238,7 @@ export class EventsService implements OnApplicationBootstrap {
     const { draft, ...data } = dto;
     const emp = await this.prisma.employee.findUnique({ where: { id: dto.employeeId }, select: { departmentId: true, status: true } });
     if (!emp) throw new BadRequestException('Xodim topilmadi');
-    if (!canSeeEvent(a, { employeeId: dto.employeeId, employeeDeptId: emp.departmentId })) forbid();
+    if (!inScope(a, { employeeId: dto.employeeId, employeeDeptId: emp.departmentId })) forbid();
     if (emp.status === 'dismissed') throw new BadRequestException('Ishdan bo‘shatilgan xodimga hodisa yaratib bo‘lmaydi');
     const cfg = await this.typeConfig(dto.type);
     if (!cfg.isActive) throw new BadRequestException(`"${cfg.name}" turi faol emas`);
@@ -197,29 +246,36 @@ export class EventsService implements OnApplicationBootstrap {
     this.checkDates(cfg, dto.start);
     const end = dto.end ?? dto.start;
     const days = Math.round((end.getTime() - dto.start.getTime()) / DAY) + 1;
-    const ev = await this.prisma.event.create({
-      data: { ...data, end, days, status: draft ? 'draft' : 'submitted', createdById: a.id },
+    const ev = await this.prisma.$transaction(async (tx) => {
+      const ev = await tx.event.create({
+        data: { ...data, end, days, status: draft ? 'draft' : 'submitted', createdById: a.id },
+        include: withDept,
+      });
+      if (!draft) await this.enter(tx, ev, cfg, 0);
+      return ev;
     });
     const warnings = await this.warnings(ev);
     return { ...(await this.detail(ev.id, a)), warnings };
   }
 
-  // Qoralama yoki hali tasdiqlanmagan so'rovni muallif / xodimning o'zi tahrirlaydi.
-  // Faol kasallik (allowBackdate turi) — faqat tugash sanasi yangilanadi (xodim yoki 1-bosqich tasdiqlovchisi).
+  // Qoralama yoki hali tasdiqlanmagan so'rovni egasi / yaratuvchi tahrirlaydi.
+  // Kasallik (allowBackdate turi) — faqat tugash sanasi: egasi, yaratuvchi yoki 1-tasdiq bera oladigan kishi.
   async updateEvent(id: string, dto: UpdateEvent, a: ActorAccess) {
-    const e = await this.prisma.event.findUnique({ where: { id }, include: { employee: { select: { departmentId: true } } } });
+    const e = await this.prisma.event.findUnique({ where: { id }, include: withDept });
     if (!e) throw new NotFoundException('Hodisa topilmadi');
     const cfg = await this.typeConfig(e.type);
-    const own = e.createdById === a.id || e.employeeId === a.id;
-    const editable = e.status === 'draft' || (e.status === 'submitted' && !e.approvedL1ById);
-    const extendSick = cfg.allowBackdate && (e.status === 'active' || e.status === 'submitted' || e.status === 'approved_l1');
-    if (!editable) {
-      if (!extendSick) throw new BadRequestException('Bu bosqichda hodisani tahrirlab bo‘lmaydi');
-      const keys = Object.keys(dto).filter((k) => dto[k as keyof UpdateEvent] !== undefined);
-      if (keys.some((k) => k !== 'end')) throw new BadRequestException('Bu bosqichda faqat tugash sanasini o‘zgartirish mumkin');
-      const approver = !!a.can.approveL1 && canSeeEvent(a, ref(e));
-      if (!own && !approver) forbid();
-    } else if (!own) forbid();
+    const can = actions(a, wf(e), cfg);
+    if (!can.canEdit) {
+      if (can.canExtend) {
+        const keys = Object.keys(dto).filter((k) => dto[k as keyof UpdateEvent] !== undefined);
+        if (keys.some((k) => k !== 'end')) throw new BadRequestException('Bu bosqichda faqat tugash sanasini o‘zgartirish mumkin');
+      } else {
+        const editable = e.status === 'draft' || (e.status === 'submitted' && !e.approvedL1ById);
+        const extendable = cfg.allowBackdate && (e.status === 'active' || e.status === 'submitted' || e.status === 'approved_l1');
+        if (!editable && !extendable) throw new BadRequestException('Bu bosqichda hodisani tahrirlab bo‘lmaydi');
+        forbid();
+      }
+    }
 
     const start = dto.start ?? e.start;
     const end = dto.end ?? (dto.start && e.end < dto.start ? dto.start : e.end);
@@ -234,76 +290,85 @@ export class EventsService implements OnApplicationBootstrap {
   }
 
   async submit(id: string, a: ActorAccess) {
-    const e = await this.prisma.event.findUniqueOrThrow({ where: { id } });
+    const e = await this.prisma.event.findUniqueOrThrow({ where: { id }, include: withDept });
     if (e.status !== 'draft') throw new BadRequestException('Faqat qoralama yuboriladi');
-    if (e.createdById !== a.id && e.employeeId !== a.id) forbid();
     const cfg = await this.typeConfig(e.type);
+    if (!actions(a, wf(e), cfg).canSubmit) forbid();
     if (!cfg.isActive) throw new BadRequestException(`"${cfg.name}" turi faol emas`);
     this.requireFields(e.type, e);
     this.checkDates(cfg, e.start);
-    await this.prisma.event.update({ where: { id }, data: { status: 'submitted' } });
+    await this.prisma.$transaction((tx) => this.enter(tx, e, cfg, 0));
     return this.detail(id, a);
   }
 
   // 1-tasdiq → (2-tasdiq, agar l2Approver) → buyruq kerak bo'lsa order_pending, aks holda active
   async approve(id: string, a: ActorAccess) {
     return this.prisma.$transaction(async (tx) => {
-      const e = await tx.event.findUniqueOrThrow({ where: { id }, include: { employee: { select: { departmentId: true } } } });
-      if (e.status !== 'submitted' && e.status !== 'approved_l1') throw new BadRequestException('Hodisa tasdiqlash bosqichida emas');
+      const e = await tx.event.findUniqueOrThrow({ where: { id }, include: withDept });
+      const stage = pendingStage(e.status);
+      if (!stage) throw new BadRequestException('Hodisa tasdiqlash bosqichida emas');
       if (e.employeeId === a.id) throw new ForbiddenException("O'z hodisangizni tasdiqlay olmaysiz");
-      if (!canApproveEvent(a, ref(e))) forbid();
       const cfg = await this.typeConfig(e.type, tx);
+      if (!actions(a, wf(e), cfg).canApprove) forbid();
       const now = new Date();
-      if (e.status === 'submitted') {
-        await tx.event.update({ where: { id }, data: { approvedL1ById: a.id, approvedL1At: now } });
-        if (cfg.l2Approver) {
-          await tx.event.update({ where: { id }, data: { status: 'approved_l1' } });
-          return this.detail(id, a, tx);
-        }
-      } else {
-        await tx.event.update({ where: { id }, data: { approvedL2ById: a.id, approvedL2At: now } });
-      }
-      if (cfg.orderRequired && ORDER_EVENT_TYPES.includes(e.type)) {
-        const type = e.type as OrderType;
-        await tx.order.create({
-          data: { number: await this.nextOrderNumber(tx, type), type, employeeId: e.employeeId, date: today(), eventId: e.id },
-        });
-        await tx.event.update({ where: { id }, data: { status: 'order_pending' } });
-      } else {
-        await this.activate(tx, e, cfg);
-      }
+      await tx.event.update({
+        where: { id },
+        data: stage === 1 ? { approvedL1ById: a.id, approvedL1At: now } : { approvedL2ById: a.id, approvedL2At: now },
+      });
+      await this.enter(tx, e, cfg, stage);
       return this.detail(id, a, tx);
     });
   }
 
-  // Faollashtirish: hisobot muddati (reportDays), ta'til qoldig'idan ayirish
-  private async activate(tx: Tx, e: { id: string; type: EventType; employeeId: string; end: Date; days: number }, cfg: EventTypeConfig) {
+  // `done` bosqichdan keyingi holatga o'tkazadi: egasidan boshqa tasdiqlovchisi yo'q bosqichlar o'tkaziladi,
+  // oxirida buyruq yaratiladi yoki hodisa faollashadi
+  private async enter(tx: Tx, e: Activatable & EventRow, cfg: EventTypeConfig, done: 0 | Stage) {
+    const ev = wf(e);
+    const candidates = await this.approvers(tx);
+    const next = advance(done, e.type, cfg, (s) => {
+      const kind = stageKind(cfg, s);
+      return !!kind && candidates.some((c) => fillsStage(c, ev, kind, s));
+    });
+    await tx.event.update({
+      where: { id: e.id },
+      data: { status: next.status, ...(next.skipped.includes(1) && { l1Skipped: true }), ...(next.skipped.includes(2) && { l2Skipped: true }) },
+    });
+    if (next.createOrder) {
+      const type = e.type as OrderType;
+      await tx.order.create({ data: { number: await this.nextOrderNumber(tx, type), type, employeeId: e.employeeId, date: today(), eventId: e.id } });
+    }
+    if (next.activate) await this.activationEffects(tx, e, cfg);
+    return next;
+  }
+
+  // Faollashtirish: holat active, hisobot muddati (reportDays), ta'til qoldig'idan ayirish
+  private async activate(tx: Tx, e: Activatable, cfg: EventTypeConfig) {
     await tx.event.update({ where: { id: e.id }, data: { status: 'active' } });
+    await this.activationEffects(tx, e, cfg);
+  }
+
+  private async activationEffects(tx: Tx, e: Activatable, cfg: EventTypeConfig) {
     if (cfg.reportDays) await tx.report.create({ data: { eventId: e.id, employeeId: e.employeeId, due: addDays(e.end, cfg.reportDays) } });
     if (e.type === 'vacation') await tx.employee.update({ where: { id: e.employeeId }, data: { leaveBalance: { decrement: e.days } } });
   }
 
   async reject(id: string, reason: string, a: ActorAccess) {
-    const e = await this.prisma.event.findUniqueOrThrow({ where: { id }, include: { employee: { select: { departmentId: true } } } });
-    if (!REJECTABLE.includes(e.status)) throw new BadRequestException('Bu bosqichda rad etib bo‘lmaydi');
-    if (!canRejectEvent(a, ref(e))) forbid();
+    const e = await this.prisma.event.findUniqueOrThrow({ where: { id }, include: withDept });
+    if (!pendingStage(e.status)) throw new BadRequestException('Bu bosqichda rad etib bo‘lmaydi');
+    if (!actions(a, wf(e), await this.typeConfig(e.type)).canReject) forbid();
     await this.prisma.event.update({ where: { id }, data: { status: 'rejected', rejectReason: reason, rejectedById: a.id, rejectedAt: new Date() } });
     return this.detail(id, a);
   }
 
-  // Muallif — faqat draft/submitted; boshqa bosqichlarda — admin. Imzolanmagan buyruq ham bekor bo'ladi, ta'til qoldig'i qaytadi.
+  // Egasi/yaratuvchi — faqat draft/submitted; boshqa bosqichlarda — admin. Imzolanmagan buyruq ham bekor bo'ladi, ta'til qoldig'i qaytadi.
   async cancel(id: string, a: ActorAccess) {
     return this.prisma.$transaction(async (tx) => {
-      const e = await tx.event.findUniqueOrThrow({ where: { id }, include: { order: true } });
-      if (FINAL.includes(e.status)) throw new BadRequestException('Hodisa yakunlangan');
-      const own = e.createdById === a.id || e.employeeId === a.id;
-      if (!isAdmin(a) && !(own && (e.status === 'draft' || e.status === 'submitted'))) forbid();
-      if (e.order && (e.order.status === 'draft' || e.order.status === 'reviewed')) {
-        await tx.order.update({ where: { id: e.order.id }, data: { status: 'cancelled' } });
-      }
-      if (e.type === 'vacation' && (e.status === 'active' || e.status === 'report_due')) {
-        await tx.employee.update({ where: { id: e.employeeId }, data: { leaveBalance: { increment: e.days } } });
-      }
+      const e = await tx.event.findUniqueOrThrow({ where: { id }, include: { ...withDept, order: true } });
+      if (FINAL_STATUSES.includes(e.status)) throw new BadRequestException('Hodisa yakunlangan');
+      if (!actions(a, wf(e), await this.typeConfig(e.type, tx)).canCancel) forbid();
+      const fx = cancelEffects(e, e.order?.status ?? null);
+      if (fx.cancelOrder && e.order) await tx.order.update({ where: { id: e.order.id }, data: { status: 'cancelled' } });
+      if (fx.refundLeave) await tx.employee.update({ where: { id: e.employeeId }, data: { leaveBalance: { increment: e.days } } });
       await tx.event.update({ where: { id }, data: { status: 'cancelled' } });
       return this.detail(id, a, tx);
     });
@@ -311,9 +376,9 @@ export class EventsService implements OnApplicationBootstrap {
 
   // ---------- Fayllar ----------
   async addFile(id: string, file: UploadedDoc, a: ActorAccess) {
-    const e = await this.prisma.event.findUnique({ where: { id }, include: { employee: { select: { departmentId: true } } } });
+    const e = await this.prisma.event.findUnique({ where: { id }, include: withDept });
     if (!e) throw new NotFoundException('Hodisa topilmadi');
-    if (!canSeeEvent(a, ref(e)) && e.createdById !== a.id) forbid();
+    if (!canSee(a, wf(e))) forbid();
     if (e.status === 'rejected' || e.status === 'cancelled') throw new BadRequestException('Bekor qilingan hodisaga fayl yuklab bo‘lmaydi');
     const name = `${randomUUID()}${FILE_TYPES[file.mimetype]}`;
     await mkdir(EVENT_DIR, { recursive: true });

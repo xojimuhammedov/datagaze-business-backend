@@ -1,0 +1,3 @@
+-- AlterTable
+ALTER TABLE "Event" ADD COLUMN     "l1Skipped" BOOLEAN NOT NULL DEFAULT false,
+ADD COLUMN     "l2Skipped" BOOLEAN NOT NULL DEFAULT false;

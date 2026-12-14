@@ -128,13 +128,14 @@ describe('HR (e2e)', () => {
     const c = await http().post('/api/hr/events').set(as('otabek')).send({ employeeId: emp('otabek'), type: 'day_off', start: day(7), draft: true }).expect(201);
     created.events.push(c.body.id);
     expect(c.body.status).toBe('draft');
+    await http().post(`/api/hr/events/${c.body.id}/reject`).set(as('dilshod')).send({ reason: 'X' }).expect(400); // qoralama rad etilmaydi
     await http().post(`/api/hr/events/${c.body.id}/submit`).set(as('otabek')).expect(400);
     await http().patch(`/api/hr/events/${c.body.id}`).set(as('nilufar')).send({ purpose: 'Oilaviy' }).expect(403);
     await http().patch(`/api/hr/events/${c.body.id}`).set(as('otabek')).send({ purpose: 'Oilaviy' }).expect(200);
     const s = await http().post(`/api/hr/events/${c.body.id}/submit`).set(as('otabek')).expect(200);
     expect(s.body.status).toBe('submitted');
 
-    await http().post(`/api/hr/events/${c.body.id}/reject`).set(as('hr')).send({ reason: 'Yo‘q' }).expect(403); // faqat kasallik
+    await http().post(`/api/hr/events/${c.body.id}/reject`).set(as('hr')).send({ reason: 'Yo‘q' }).expect(403); // otgul 1-tasdig'i — Bo'lim boshlig'i
     const r = await http().post(`/api/hr/events/${c.body.id}/reject`).set(as('dilshod')).send({ reason: 'Band davr' }).expect(201);
     expect(r.body.status).toBe('rejected');
     expect(r.body.rejectedById).toBe(emp('dilshod'));
@@ -175,6 +176,18 @@ describe('HR (e2e)', () => {
     const cn = await http().post(`/api/hr/events/${c.body.id}/cancel`).set(as('malika')).expect(201);
     expect(cn.body.status).toBe('cancelled');
     expect((await prisma.employee.findUniqueOrThrow({ where: { id: emp('otabek') } })).leaveBalance).toBe(before);
+  });
+
+  it("Rahbarning o'z ta'tili: zaxira 1-tasdiq beradi, 2-tasdiq o'tkaziladi", async () => {
+    const c = await http().post('/api/hr/events').set(as('aziz')).send({ employeeId: emp('aziz'), type: 'vacation', start: day(60), end: day(61) }).expect(201);
+    created.events.push(c.body.id);
+    expect(c.body.status).toBe('submitted');
+    await http().post(`/api/hr/events/${c.body.id}/approve`).set(as('aziz')).expect(403);
+    const l1 = await http().post(`/api/hr/events/${c.body.id}/approve`).set(as('malika')).expect(201);
+    expect(l1.body.status).toBe('order_pending');
+    expect(l1.body.l1Skipped).toBe(false);
+    expect(l1.body.l2Skipped).toBe(true);
+    expect(l1.body.approvedL2ById).toBeNull();
   });
 
   it('kunlik holat yangilash ishlaydi', async () => {

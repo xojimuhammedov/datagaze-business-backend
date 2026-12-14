@@ -318,6 +318,9 @@ model Event {
   approvedL2ById String?   @db.Uuid
   approvedL2By   Employee? @relation("EventApproverL2", fields: [approvedL2ById], references: [id], onDelete: SetNull)
   approvedL2At   DateTime?
+  // Egasidan boshqa hech kim bera olmagani uchun o'tkazilgan bosqich (masalan, Rahbarning o'z ta'tilida 2-tasdiq)
+  l1Skipped      Boolean   @default(false)
+  l2Skipped      Boolean   @default(false)
   rejectedById   String?   @db.Uuid
   rejectedBy     Employee? @relation("EventRejecter", fields: [rejectedById], references: [id], onDelete: SetNull)
   rejectedAt     DateTime?

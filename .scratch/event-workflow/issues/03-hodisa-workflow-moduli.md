@@ -1,6 +1,6 @@
 # Hodisa workflow moduli
 
-Status: ready-for-agent
+Status: resolved
 Blocked by: 01, 02
 
 Spec: `../spec.md` (Q1, Q3, Q4, Q5, Q8, Q10–Q13 va "Tasdiqlovchi jadvali", "Modul shakli" bo'limlari)
@@ -30,3 +30,10 @@ Spec: `../spec.md` (Q1, Q3, Q4, Q5, Q8, Q10–Q13 va "Tasdiqlovchi jadvali", "Mo
 - `events.service.ts` da `canApproveEvent`, `canSeeEvent` yoki `a.can.approveL1` ga to'g'ridan-to'g'ri murojaat qolmaydi.
 - Qoidalar faqat modulda bo'ladi.
 - E2e testlarda faqat asosiy ssenariylar qoladi va ular muvaffaqiyatli o'tadi.
+
+## Answer
+
+- Modul: `src/hr/event-workflow.ts`, testlar: `src/hr/event-workflow.spec.ts`.
+- O'tkazilgan bosqich: `Event.l1Skipped`, `Event.l2Skipped` (boolean). `approvedL2ById = null` belgisi ishlatilmadi, chunki tasdiqlovchi o'chirilsa ham `null` bo'lib qoladi.
+- "Egasidan boshqa tasdiqlovchi bormi" — service faol rolli, ishlayotgan xodimlarni yuklab, modulning o'sha `fillsStage` qoidasi bilan tekshiradi.
+- Yuborishda ham bosqichlar o'tkazilishi mumkin: hech kim bera olmaydigan 1-tasdiq ham o'tkaziladi.

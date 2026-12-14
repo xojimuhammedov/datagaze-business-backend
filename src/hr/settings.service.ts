@@ -2,10 +2,9 @@ import { BadRequestException, Injectable, NotFoundException } from '@nestjs/comm
 import { z } from 'zod';
 import type { EventType } from '../generated/prisma/enums.js';
 import { PrismaService } from '../prisma/prisma.service.js';
+import { ORDER_EVENT_TYPES } from './event-workflow.js';
 import type { rejectReasonSchema, updateEventTypeSchema, updateRejectReasonSchema } from './hr.schemas.js';
 
-// Buyruq yaratiladigan hodisa turlari (OrderType enumida bor). sick uchun buyruq turi yo'q.
-export const ORDER_EVENT_TYPES: readonly EventType[] = ['training', 'trip', 'vacation', 'day_off'];
 
 // HR spravochniklari: rad sabablari, hodisa turlari sozlamalari
 @Injectable()

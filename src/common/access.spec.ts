@@ -1,5 +1,5 @@
 import type { PrismaService } from '../prisma/prisma.service.js';
-import { type ActorAccess, canApproveEvent, canEditSalesDict, canRejectEvent, canSeeEvent, eventScopeWhere, hideSalary, loadActor, stripSalaryInput } from './access.js';
+import { type ActorAccess, canEditSalesDict, hideSalary, loadActor, stripSalaryInput } from './access.js';
 
 const actor = (over: Partial<ActorAccess> & { can?: ActorAccess['can'] } = {}): ActorAccess => ({
   id: 'me',
@@ -10,66 +10,7 @@ const actor = (over: Partial<ActorAccess> & { can?: ActorAccess['can'] } = {}): 
   sales: null,
   ...over,
 });
-const ev = (over: Partial<{ status: string; type: string; employeeId: string; employeeDeptId: string }> = {}) => ({
-  status: 'submitted',
-  type: 'trip',
-  employeeId: 'other',
-  employeeDeptId: 'd1',
-  ...over,
-});
-
-describe('canApproveEvent (frontend canApproveEvent bilan bir xil)', () => {
-  it("approveL1='all' — har qanday submitted hodisa", () => {
-    expect(canApproveEvent(actor({ can: { approveL1: 'all' } }), ev({ employeeDeptId: 'd9' }))).toBe(true);
-  });
-
-  it("approveL1='dept' — faqat o'z bo'limi", () => {
-    const a = actor({ can: { approveL1: 'dept' } });
-    expect(canApproveEvent(a, ev())).toBe(true);
-    expect(canApproveEvent(a, ev({ employeeDeptId: 'd2' }))).toBe(false);
-  });
-
-  it("approveL1='hr' — kasallik", () => {
-    const a = actor({ can: { approveL1: 'hr' } });
-    expect(canApproveEvent(a, ev({ type: 'sick' }))).toBe(true);
-    expect(canApproveEvent(a, ev({ type: 'trip' }))).toBe(false);
-  });
-
-  it('2-bosqich — approveL2 kerak', () => {
-    expect(canApproveEvent(actor({ can: { approveL1: 'all' } }), ev({ status: 'approved_l1' }))).toBe(false);
-    expect(canApproveEvent(actor({ can: { approveL2: true } }), ev({ status: 'approved_l1' }))).toBe(true);
-  });
-
-  it("o'z hodisasini tasdiqlay olmaydi", () => {
-    expect(canApproveEvent(actor({ can: { approveL1: 'all', approveL2: true } }), ev({ employeeId: 'me' }))).toBe(false);
-  });
-
-  it('tasdiqlash bosqichida bo‘lmagan hodisa — yo‘q', () => {
-    expect(canApproveEvent(actor({ can: { approveL1: 'all', approveL2: true } }), ev({ status: 'active' }))).toBe(false);
-  });
-});
-
-describe('canRejectEvent', () => {
-  it("qoralamani 1-bosqich tasdiqlovchisi, approved_l1 ni 2-bosqich tasdiqlovchisi rad etadi", () => {
-    expect(canRejectEvent(actor({ can: { approveL1: 'all' } }), ev({ status: 'draft' }))).toBe(true);
-    expect(canRejectEvent(actor({ can: { approveL2: true } }), ev({ status: 'approved_l1' }))).toBe(true);
-    expect(canRejectEvent(actor({ can: { approveL1: 'all' } }), ev({ status: 'approved_l1' }))).toBe(false);
-  });
-});
-
-describe('canSeeEvent', () => {
-  it('ownEventsOnly — faqat o‘ziniki', () => {
-    const a = actor({ can: { ownEventsOnly: true } });
-    expect(canSeeEvent(a, { employeeId: 'me', employeeDeptId: 'd1' })).toBe(true);
-    expect(canSeeEvent(a, { employeeId: 'x', employeeDeptId: 'd1' })).toBe(false);
-  });
-
-  it("scope='dept' — faqat o'z bo'limi", () => {
-    const a = actor({ scope: 'dept' });
-    expect(canSeeEvent(a, { employeeId: 'x', employeeDeptId: 'd1' })).toBe(true);
-    expect(canSeeEvent(a, { employeeId: 'x', employeeDeptId: 'd2' })).toBe(false);
-  });
-});
+// Hodisa ruxsatlari testlari: src/hr/event-workflow.spec.ts
 
 describe('maosh', () => {
   const v = { id: 'v1', salaryMin: 1n, salaryMax: 2n };
@@ -93,8 +34,7 @@ describe('loadActor', () => {
       const a = await loadActor(prismaWith({ id: 'me', departmentId: 'd1', status: 'active', role }), 'me');
       expect(a.can.approveL1).toBeUndefined();
       expect(a.salary).toBeNull();
-      expect(canSeeEvent(a, { employeeId: 'x', employeeDeptId: 'd1' })).toBe(false);
-      expect(eventScopeWhere(a)).toEqual({ employeeId: 'me' });
+      expect(a.can.ownEventsOnly).toBe(true);
     }
   });
 

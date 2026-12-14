@@ -24,9 +24,10 @@ export const forbid = (): never => {
 // Rolsiz, faolsiz rolli yoki ishdan bo'shatilgan xodim — hech qanday ruxsatsiz, faqat o'z hodisalari
 export const NO_ROLE = { can: { ownEventsOnly: true } as RoleCan, scope: 'dept' as const, salary: null, sales: null };
 
-export async function loadActor(prisma: PrismaService, actorId: string): Promise<ActorAccess> {
-  const e = await prisma.employee.findUnique({ where: { id: actorId }, select: { id: true, departmentId: true, status: true, role: true } });
-  if (!e) throw new ForbiddenException("x-user-id bo'yicha xodim topilmadi");
+type ActorRow = { id: string; departmentId: string; status: string; role: { isActive: boolean; can: unknown; scope: string; salary: string | null; sales: string | null } | null };
+
+// Xodim + rol qatoridan ruxsatlar (loadActor va tasdiqlovchilar ro'yxati uchun bir xil qoida)
+export function actorFromRow(e: ActorRow): ActorAccess {
   const role = e.role;
   if (!role?.isActive || e.status === 'dismissed') return { id: e.id, departmentId: e.departmentId, ...NO_ROLE };
   return {
@@ -37,6 +38,12 @@ export async function loadActor(prisma: PrismaService, actorId: string): Promise
     salary: role.salary === 'view' || role.salary === 'edit' ? role.salary : null,
     sales: SALES_LEVELS.includes(role.sales as SalesLevel) ? (role.sales as SalesLevel) : null,
   };
+}
+
+export async function loadActor(prisma: PrismaService, actorId: string): Promise<ActorAccess> {
+  const e = await prisma.employee.findUnique({ where: { id: actorId }, select: { id: true, departmentId: true, status: true, role: true } });
+  if (!e) throw new ForbiddenException("x-user-id bo'yicha xodim topilmadi");
+  return actorFromRow(e);
 }
 
 // `@Actor(ActorAccessPipe) a: ActorAccess` — x-user-id majburiy, xodim va rol ruxsatlari yuklanadi
@@ -67,48 +74,7 @@ export function requireSalesDictEditor(a: ActorAccess) {
   if (!canEditSalesDict(a)) forbid();
 }
 
-// ---------- Hodisalar ----------
-export interface EventRef {
-  status: string;
-  type: string;
-  employeeId: string;
-  employeeDeptId: string;
-}
-
-// Actor hodisani hozirgi bosqichda tasdiqlay oladimi (frontend canApproveEvent + o'z hodisasini tasdiqlay olmaydi)
-export function canApproveEvent(a: ActorAccess, ev: EventRef): boolean {
-  if (ev.employeeId === a.id) return false;
-  if (ev.status === 'submitted') {
-    const l1 = a.can.approveL1;
-    if (l1 === 'all') return true;
-    if (l1 === 'dept') return ev.employeeDeptId === a.departmentId;
-    if (l1 === 'hr') return ev.type === 'sick'; // vaqtincha; to'liq jadval workflow modulida
-    return false;
-  }
-  if (ev.status === 'approved_l1') return !!a.can.approveL2;
-  return false;
-}
-
-// Rad etish — o'sha bosqichni tasdiqlay oladigan kishi. Qoralamani 1-bosqich tasdiqlovchisi rad eta oladi.
-export function canRejectEvent(a: ActorAccess, ev: EventRef): boolean {
-  if (ev.status === 'draft') return canApproveEvent(a, { ...ev, status: 'submitted' });
-  return canApproveEvent(a, ev);
-}
-
-// Hodisalar ro'yxati / ko'rish doirasi
-export function canSeeEvent(a: ActorAccess, ev: Pick<EventRef, 'employeeId' | 'employeeDeptId'>): boolean {
-  if (ev.employeeId === a.id) return true;
-  if (a.can.ownEventsOnly) return false;
-  if (a.scope === 'dept') return ev.employeeDeptId === a.departmentId;
-  return true;
-}
-
-// Ro'yxat uchun Prisma filtri (canSeeEvent bilan bir xil)
-export function eventScopeWhere(a: ActorAccess) {
-  if (a.can.ownEventsOnly) return { employeeId: a.id };
-  if (a.scope === 'dept') return { OR: [{ employeeId: a.id }, { employee: { departmentId: a.departmentId } }] };
-  return {};
-}
+// Hodisa ruxsatlari: src/hr/event-workflow.ts
 
 // ---------- Maosh ----------
 const SALARY_KEYS = ['salaryMin', 'salaryMax'] as const;
