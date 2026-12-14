@@ -1,4 +1,4 @@
-import { BadRequestException, ForbiddenException, Injectable, Logger, NotFoundException, type OnApplicationBootstrap } from '@nestjs/common';
+import { BadRequestException, ConflictException, ForbiddenException, Injectable, Logger, NotFoundException, type OnApplicationBootstrap } from '@nestjs/common';
 import { Cron } from '@nestjs/schedule';
 import { randomUUID } from 'node:crypto';
 import { mkdir, unlink, writeFile } from 'node:fs/promises';
@@ -19,6 +19,7 @@ import type {
   reportListQuery,
   submitReportSchema,
   UpdateEvent,
+  updateOrderSchema,
 } from './hr.schemas.js';
 import {
   actions,
@@ -34,6 +35,7 @@ import {
   stageKind,
   type WorkflowEvent,
 } from './event-workflow.js';
+import { orderActions, orderText } from './order-templates.js';
 import { empBrief, empNoSalary, UPLOADS_DIR } from './staff.service.js';
 
 type Tx = Prisma.TransactionClient;
@@ -340,7 +342,9 @@ export class EventsService implements OnApplicationBootstrap {
     });
     if (next.createOrder) {
       const type = e.type as OrderType;
-      await tx.order.create({ data: { number: await this.nextOrderNumber(tx, type), type, employeeId: e.employeeId, date: today(), eventId: e.id } });
+      const date = today();
+      const text = await this.orderDraft(tx, { type, employeeId: e.employeeId, date, eventId: e.id });
+      await tx.order.create({ data: { number: await this.nextOrderNumber(tx, type), type, employeeId: e.employeeId, date, eventId: e.id, text } });
     }
     if (next.activate) await this.activationEffects(tx, e, cfg);
     return next;
@@ -429,12 +433,27 @@ export class EventsService implements OnApplicationBootstrap {
     return o;
   }
 
-  orders(q: z.infer<typeof orderListQuery>, a: ActorAccess) {
-    return this.prisma.order.findMany({
+  // Shablon matni: xodimning bo'limi va lavozimi, hodisa sanalari, joyi, maqsadi (order-templates.ts)
+  private async orderDraft(db: Db, o: { type: OrderType; employeeId: string; date: Date; eventId?: string | null }) {
+    const [e, ev] = await Promise.all([
+      db.employee.findUniqueOrThrow({ where: { id: o.employeeId }, select: { fullName: true, hiredAt: true, probationEnd: true, department: true, position: true } }),
+      o.eventId ? db.event.findUnique({ where: { id: o.eventId } }) : null,
+    ]);
+    return orderText({
+      type: o.type,
+      date: o.date,
+      employee: { ...e, department: e.department.name, position: e.position.name },
+      event: ev,
+    });
+  }
+
+  async orders(q: z.infer<typeof orderListQuery>, a: ActorAccess) {
+    const rows = await this.prisma.order.findMany({
       where: { status: q.status, type: q.type, employeeId: q.employeeId, ...this.scopeWhere(a) },
       include: { employee: empBrief, signedBy: empBrief, event: true },
       orderBy: { date: 'desc' },
     });
+    return rows.map((o) => ({ ...o, ...orderActions(a, o.status) }));
   }
 
   async order(id: string, a: ActorAccess) {
@@ -444,15 +463,27 @@ export class EventsService implements OnApplicationBootstrap {
     });
     if (!o) throw new NotFoundException('Buyruq topilmadi');
     requireInScope(a, o.employee.departmentId);
-    return o;
+    // Matnsiz eski buyruqlar (shablondan oldin yaratilgan) — ko'rsatish uchun shablon, saqlanmaydi
+    const text = o.text ?? (await this.orderDraft(this.prisma, o));
+    return { ...o, text, ...orderActions(a, o.status) };
   }
 
   async createOrder(dto: z.infer<typeof createOrderSchema>, a: ActorAccess) {
     requireCan(a, 'editOrder');
     await this.employeeInScope(a, dto.employeeId);
-    return this.prisma.$transaction(async (tx) =>
-      tx.order.create({ data: { ...dto, number: dto.number ?? (await this.nextOrderNumber(tx, dto.type)) } }),
-    );
+    return this.prisma.$transaction(async (tx) => {
+      const text = await this.orderDraft(tx, dto);
+      return tx.order.create({ data: { ...dto, text, number: dto.number ?? (await this.nextOrderNumber(tx, dto.type)) } });
+    });
+  }
+
+  // Matnni tahrirlash — imzolanguncha, editOrder bilan (Q21)
+  async updateOrder(id: string, dto: z.infer<typeof updateOrderSchema>, a: ActorAccess) {
+    requireCan(a, 'editOrder');
+    const o = await this.orderFor(id, a);
+    if (o.status !== 'draft' && o.status !== 'reviewed') throw new ConflictException("Imzolangan yoki bekor qilingan buyruq matni o'zgartirilmaydi");
+    claimed(await this.prisma.order.updateMany({ where: { id, status: o.status }, data: { text: dto.text } }));
+    return this.order(id, a);
   }
 
   async reviewOrder(id: string, a: ActorAccess) {
@@ -480,11 +511,11 @@ export class EventsService implements OnApplicationBootstrap {
     });
   }
 
-  // Qoralamani — editOrder (yoki signOrder), imzolanganini — faqat signOrder
+  // Qoralama/tekshirilganni — editOrder, imzolanganini — faqat signOrder (orderActions)
   async cancelOrder(id: string, dto: z.infer<typeof cancelOrderSchema>, a: ActorAccess) {
     const o = await this.orderFor(id, a);
-    if (o.status === 'signed' ? !a.can.signOrder : !a.can.editOrder && !a.can.signOrder) forbid();
     if (o.status === 'cancelled') throw new BadRequestException('Buyruq allaqachon bekor qilingan');
+    if (!orderActions(a, o.status).canCancel) forbid();
     claimed(await this.prisma.order.updateMany({ where: { id, status: o.status }, data: { status: 'cancelled', replacedBy: dto.replacedBy } }));
     return this.prisma.order.findUniqueOrThrow({ where: { id } });
   }

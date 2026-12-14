@@ -100,6 +100,12 @@ describe('HR (e2e)', () => {
     expect(l2.body.status).toBe('order_pending');
     expect(l2.body.approvedL2ById).toBe(emp('aziz'));
     expect(l2.body.order.eventId).toBe(c.body.id);
+    // Buyruq matni shablondan: xodim, bo'lim, joy, maqsad, sanalar
+    const ord = await prisma.order.findUniqueOrThrow({ where: { eventId: c.body.id } });
+    expect(ord.text).toContain('Otabek Ergashev');
+    expect(ord.text).toContain("Sotuv bo'limi");
+    expect(ord.text).toContain('Samarqand');
+    expect(ord.text).toContain('Safar maqsadi: Test');
 
     // Muallif faqat draft/submitted'ni bekor qiladi
     await http().post(`/api/hr/events/${c.body.id}/cancel`).set(as('dilshod')).expect(403);

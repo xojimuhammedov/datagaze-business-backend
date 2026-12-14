@@ -145,6 +145,39 @@ describe('HR ruxsatlari (e2e)', () => {
       await http().post('/api/hr/orders/o8/sign').set(as('hr')).expect(403);
     });
 
+    it('buyruq belgilari: HR — tekshiradi, imzolamaydi; CEO — imzolaydi', async () => {
+      const hr = await http().get('/api/hr/orders').set(as('hr')).expect(200);
+      expect((hr.body as Row[]).find((o) => o.id === 'o8')).toMatchObject({ canReview: true, canEdit: true, canSign: false, canCancel: true });
+      expect((hr.body as Row[]).find((o) => o.id === 'o1')).toMatchObject({ canEdit: false, canCancel: false });
+      const ceo = await http().get('/api/hr/orders/o7').set(as('aziz')).expect(200);
+      expect(ceo.body).toMatchObject({ canReview: false, canSign: true });
+      expect(typeof ceo.body.text).toBe('string'); // shablondan oldingi buyruq — ko'rsatish uchun shablon
+    });
+
+    it("buyruq matni: imzolanguncha editOrder bilan; imzolangani — 409", async () => {
+      await http().patch('/api/hr/orders/o8').set(as('nilufar')).send({ text: 'x' }).expect(403);
+      await http().patch('/api/hr/orders/o1').set(as('hr')).send({ text: 'x' }).expect(409);
+      const before = await prisma.order.findUniqueOrThrow({ where: { id: 'o8' } });
+      try {
+        const res = await http().patch('/api/hr/orders/o8').set(as('hr')).send({ text: '1. Yangi matn' }).expect(200);
+        expect(res.body.text).toBe('1. Yangi matn');
+      } finally {
+        await prisma.order.update({ where: { id: 'o8' }, data: { text: before.text } });
+      }
+    });
+
+    it("qo'lda yaratilgan buyruqda matn bor; imzolanganini HR bekor qila olmaydi", async () => {
+      const c = await http().post('/api/hr/orders').set(as('hr')).send({ type: 'salary', employeeId: emp('otabek'), date: '2026-12-14' }).expect(201);
+      try {
+        expect(c.body.text).toContain('Otabek Ergashev');
+        await http().post(`/api/hr/orders/${c.body.id}/sign`).set(as('aziz')).expect(201);
+        await http().post(`/api/hr/orders/${c.body.id}/cancel`).set(as('hr')).send({}).expect(403);
+        await http().post(`/api/hr/orders/${c.body.id}/cancel`).set(as('aziz')).send({}).expect(201);
+      } finally {
+        await prisma.order.delete({ where: { id: c.body.id } });
+      }
+    });
+
     it("hodisa hisobotini egasi yoki yaratuvchidan boshqasi topshira olmaydi — 403", async () => {
       await http().post('/api/hr/reports/r1/submit').set(as('otabek')).send({ text: 'x' }).expect(403);
     });

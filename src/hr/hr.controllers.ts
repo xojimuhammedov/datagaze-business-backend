@@ -293,6 +293,11 @@ export class EventsController {
     return this.ev.createOrder(body, a);
   }
 
+  @Patch('orders/:id')
+  updateOrder(@Param('id', { schema: idParam }) id: string, @Body({ schema: H.updateOrderSchema }) body: I<typeof H.updateOrderSchema>, @Actor(ActorAccessPipe) a: ActorAccess) {
+    return this.ev.updateOrder(id, body, a);
+  }
+
   @Post('orders/:id/review')
   reviewOrder(@Param('id', { schema: idParam }) id: string, @Actor(ActorAccessPipe) a: ActorAccess) {
     return this.ev.reviewOrder(id, a);

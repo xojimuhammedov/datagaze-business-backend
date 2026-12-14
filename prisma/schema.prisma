@@ -403,6 +403,7 @@ model Order {
   eventId    String?     @unique
   event      Event?      @relation(fields: [eventId], references: [id], onDelete: SetNull)
   replacedBy String?
+  text       String? // shablondan tuziladi (order-templates.ts), imzodan keyin qulflanadi
   createdAt  DateTime    @default(now())
   updatedAt  DateTime    @updatedAt
 }
