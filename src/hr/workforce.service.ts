@@ -1,12 +1,14 @@
-import { BadRequestException, ConflictException, Injectable, NotFoundException } from '@nestjs/common';
+import { BadRequestException, ConflictException, Injectable, Logger, NotFoundException } from '@nestjs/common';
+import { Cron } from '@nestjs/schedule';
 import { type ActorAccess, canValue, deptScope, forbid, isAdmin, requireCan, requireInScope } from '../common/access.js';
 import { z } from 'zod';
-import { today, ymd } from '../common/dates.js';
+import { addDays, today, ymd } from '../common/dates.js';
 import { claimed } from '../common/transition.js';
 import type { TimesheetStatus } from '../generated/prisma/enums.js';
 import { PrismaService } from '../prisma/prisma.service.js';
 import type { checklistListQuery, createChecklistSchema, signalListQuery } from './hr.schemas.js';
 import { EventsService } from './events.service.js';
+import { generateSignals, timesheetRows } from './generators.js';
 import { empBrief, empNoSalary } from './staff.service.js';
 
 // Tabel: HR tayyorlaydi (draft→closed) → rahbar tasdiqlaydi (closed→sent) → Finance qabul qiladi yoki qaytaradi
@@ -47,10 +49,23 @@ const requireChecklistEditor = (a: ActorAccess) => {
 
 @Injectable()
 export class WorkforceService {
+  private readonly log = new Logger(WorkforceService.name);
+
   constructor(
     private readonly prisma: PrismaService,
     private readonly events: EventsService,
   ) {}
+
+  // ---------- Signal generatori (Q15) ----------
+  // Har kuni: oxirgi 3 kun davomatidan (server o'chib qolgan kunlar ham yopiladi) va bugungi holatdan.
+  // Takror yaratilmaydi; qo'lda signal yaratish yo'q — faqat yopiladi.
+  @Cron('15 0 * * *', { timeZone: 'Asia/Tashkent' })
+  async generateSignals() {
+    const d = today();
+    const n = await generateSignals(this.prisma, d, [3, 2, 1].map((k) => ymd(addDays(d, -k))));
+    if (n) this.log.log(`Signallar: ${n} ta yangi`);
+    return n;
+  }
 
   // Bo'lim doirasi: xodimning bo'limi bo'yicha (scope: 'dept')
   private scopeWhere(a: ActorAccess) {
@@ -143,6 +158,22 @@ export class WorkforceService {
     });
     if (!t) throw new NotFoundException('Bu oy uchun tabel yo‘q');
     return t;
+  }
+
+  // Oy tabelini tuzish (Q16): yangi oy — draft; draft yoki returned — qatorlar qayta hisoblanadi, holat saqlanadi
+  async buildTimesheet(month: string, a: ActorAccess) {
+    if (month > ymd(today()).slice(0, 7)) throw new BadRequestException('Kelajakdagi oy uchun tabel tuzilmaydi');
+    const editable = (s: TimesheetStatus) => s === 'draft' || s === 'returned';
+    const cur = await this.prisma.timesheet.findUnique({ where: { month }, select: { status: true } });
+    if (cur && !editable(cur.status)) throw new ConflictException('Tabel yopilgan — qayta hisoblash faqat qoralama yoki qaytarilgan tabelda');
+    const rows = await timesheetRows(this.prisma, month, today());
+    await this.prisma.$transaction(async (tx) => {
+      const sheet = await tx.timesheet.upsert({ where: { month }, create: { month }, update: {} });
+      if (!editable(sheet.status)) throw new ConflictException('Tabel holati o\'zgardi — sahifani yangilang');
+      await tx.timesheetRow.deleteMany({ where: { timesheetId: sheet.id } });
+      await tx.timesheetRow.createMany({ data: rows.map((r) => ({ ...r, timesheetId: sheet.id })) });
+    });
+    return this.timesheet(month, a);
   }
 
   async setTimesheetStatus(month: string, status: TimesheetStatus, a: ActorAccess) {

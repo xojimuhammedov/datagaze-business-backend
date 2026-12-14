@@ -479,6 +479,9 @@ model Signal {
   date       DateTime   @db.Date
   closedAt   DateTime?
   closeNote  String?
+
+  // Generator qayta ishga tushsa takrorlanmaydi (Q15)
+  @@unique([kind, employeeId, date])
 }
 
 enum ChecklistKind {

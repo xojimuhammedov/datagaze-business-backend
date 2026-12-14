@@ -3,8 +3,9 @@ import type { z } from 'zod';
 import { type ActorAccess, deptScope, requireInScope } from '../common/access.js';
 import { addDays, monthRange, today, ymd } from '../common/dates.js';
 import { PrismaService } from '../prisma/prisma.service.js';
-import { COVERING_STATUSES, coveringEvent, DEFAULT_WORK_TIME, dayKind, monthDays, timing, type WorkTimeRule } from './attendance.js';
+import { COVERING_STATUSES, coveringEvent, dayKind, monthDays, timing, type WorkTimeRule } from './attendance.js';
 import { NOT_HIRED, NOT_WORKING } from './employee-status.js';
+import { loadHolidays, loadWorkTime } from './generators.js';
 import type { attendanceQuery, holidayListQuery, holidaySchema, saveAttendanceSchema, workTimeSchema } from './hr.schemas.js';
 
 // Tabel shu holatlarda bo'lsa oy davomati o'zgartirilmaydi (qayta ochish: closed → draft yoki returned)
@@ -16,9 +17,8 @@ export class AttendanceService {
   constructor(private readonly prisma: PrismaService) {}
 
   // ---------- Ish vaqti ----------
-  async workTime(): Promise<WorkTimeRule> {
-    const row = await this.prisma.workTime.findUnique({ where: { id: 1 } });
-    return row ? { start: row.start, end: row.end, weekendDays: row.weekendDays } : DEFAULT_WORK_TIME;
+  workTime(): Promise<WorkTimeRule> {
+    return loadWorkTime(this.prisma);
   }
 
   async updateWorkTime(dto: z.infer<typeof workTimeSchema>) {
@@ -48,9 +48,8 @@ export class AttendanceService {
     return { id };
   }
 
-  private async holidaySet(from: Date, to: Date) {
-    const rows = await this.prisma.holiday.findMany({ where: { date: { gte: from, lt: to } }, select: { date: true, name: true } });
-    return new Map(rows.map((h) => [ymd(h.date), h.name]));
+  private holidaySet(from: Date, to: Date) {
+    return loadHolidays(this.prisma, from, to);
   }
 
   // ---------- Davomat ----------

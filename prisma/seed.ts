@@ -10,7 +10,10 @@ import * as H from '@/shared/mock/hr';
 import * as S from '@/shared/mock/sales';
 // @ts-ignore
 import * as R from '@/shared/mock/roles';
+import { today } from '../src/common/dates.js';
+import { DEFAULT_WORK_TIME, dayKind, timing } from '../src/hr/attendance.js';
 import { EVENT_FLOW } from '../src/hr/event-types.js';
+import { generateSignals, timesheetRows } from '../src/hr/generators.js';
 
 const prisma = new PrismaClient({
   adapter: new PrismaPg({ connectionString: process.env.DATABASE_URL }),
@@ -218,10 +221,6 @@ async function seedHr() {
     ),
   });
 
-  await prisma.signal.createMany({
-    data: H.signals.map((s: any) => ({ ...s, employeeId: eid(s.employeeId), date: day(s.date)! })),
-  });
-
   for (const c of H.checklists) {
     await prisma.checklist.create({
       data: {
@@ -253,37 +252,21 @@ async function seedHr() {
         date: day(d.date)!,
         checkIn: d.in ?? null,
         checkOut: d.out ?? null,
-        lateMinutes: d.late ?? 0,
+        // Kechikish va erta ketish ish vaqtidan (mock'dagi `late` emas)
+        ...timing(d.in ?? null, d.out ?? null, dayKind(d.date, DEFAULT_WORK_TIME, new Set()), DEFAULT_WORK_TIME),
         absent: !!d.absent,
         flag: d.flag ?? null,
       })),
   );
   await prisma.attendance.createMany({ data: attendance });
 
+  // Signal va tabel — generatorlar orqali (Q30): noyabr davomatidan va bugungi holatdan.
+  // Avvalgi oylar (davomati yo'q) — qatorsiz, holati mock'dan
+  const novDays = (H.attendanceFor(H.employees[0].id) as any[]).map((d) => d.date as string);
+  await generateSignals(prisma, today(), novDays);
   for (const m of H.timesheetMonths) {
-    await prisma.timesheet.create({
-      data: {
-        month: m.month,
-        status: m.status,
-        rows:
-          m.month === '2026-11'
-            ? {
-                create: H.timesheets.map((r: any) => ({
-                  employeeId: eid(r.employeeId),
-                  workDays: r.workDays,
-                  worked: r.worked,
-                  vacation: r.vacation,
-                  sick: r.sick,
-                  trip: r.trip,
-                  dayOff: r.dayOff,
-                  training: r.training ?? 0,
-                  absent: r.absent,
-                  diff: r.diff ?? null,
-                })),
-              }
-            : undefined,
-      },
-    });
+    const rows = m.month === '2026-11' ? await timesheetRows(prisma, m.month, today()) : [];
+    await prisma.timesheet.create({ data: { month: m.month, status: m.status, rows: { create: rows } } });
   }
 
   // The TS frontend mocks no longer carry an AI log; seed it only if they do.

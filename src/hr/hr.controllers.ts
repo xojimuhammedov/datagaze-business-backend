@@ -436,6 +436,12 @@ export class WorkforceController {
     return this.wf.timesheet(month, a);
   }
 
+  @Post('timesheets/:month')
+  buildTimesheet(@Param('month', { schema: H.monthParam }) month: string, @Actor(ActorAccessPipe) a: ActorAccess) {
+    requireValue(a, 'timesheet', ['prepare', 'all']);
+    return this.wf.buildTimesheet(month, a);
+  }
+
   @Post('timesheets/:month/status')
   timesheetStatus(@Param('month', { schema: H.monthParam }) month: string, @Body({ schema: H.timesheetStatusSchema }) body: I<typeof H.timesheetStatusSchema>, @Actor(ActorAccessPipe) a: ActorAccess) {
     return this.wf.setTimesheetStatus(month, body.status, a);
