@@ -1,6 +1,6 @@
 # Roldagi `approveL1: 'sick'` → `'hr'`; 2-tasdiq faqat CEO
 
-Status: ready-for-agent
+Status: resolved
 
 Spec: `../spec.md` (Q7, Q9)
 

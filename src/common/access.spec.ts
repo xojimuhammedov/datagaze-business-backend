@@ -29,8 +29,8 @@ describe('canApproveEvent (frontend canApproveEvent bilan bir xil)', () => {
     expect(canApproveEvent(a, ev({ employeeDeptId: 'd2' }))).toBe(false);
   });
 
-  it("approveL1='sick' — faqat kasallik", () => {
-    const a = actor({ can: { approveL1: 'sick' } });
+  it("approveL1='hr' — kasallik", () => {
+    const a = actor({ can: { approveL1: 'hr' } });
     expect(canApproveEvent(a, ev({ type: 'sick' }))).toBe(true);
     expect(canApproveEvent(a, ev({ type: 'trip' }))).toBe(false);
   });

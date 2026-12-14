@@ -185,7 +185,7 @@ export const updateEventTypeSchema = z
     code: zText.max(3),
     color: zText,
     l1Approver: approverKind,
-    l2Approver: approverKind.nullable(),
+    l2Approver: z.literal('ceo').nullable(), // 2-tasdiq faqat Rahbar (CEO) yoki yo'q
     orderRequired: z.boolean(),
     reportDays: z.number().int().min(1).max(60).nullable(),
     docsNote: z.string().nullable(),

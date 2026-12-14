@@ -49,6 +49,9 @@ async function seedHr() {
   });
   await prisma.position.createMany({ data: H.positions });
 
+  // Frontend mock'ida eski "Faqat kasallik" (approveL1: 'sick') qolgan bo'lsa — endi 'hr' (HR tasdiqlovchisi)
+  const legacyCan = (can: any): any => (can?.approveL1 === 'sick' ? { ...can, approveL1: 'hr' } : can);
+
   // Rollar xodimlardan oldin (Employee.roleId FK)
   await prisma.role.createMany({
     data: Object.entries(R.ROLES).map(([id, r]: [string, any]) => ({
@@ -61,7 +64,7 @@ async function seedHr() {
       salary: r.salary ?? null,
       sales: r.sales ?? null,
       pages: r.pages,
-      can: r.can,
+      can: legacyCan(r.can),
     })),
   });
 

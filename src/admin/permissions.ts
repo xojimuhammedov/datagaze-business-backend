@@ -26,7 +26,7 @@ export const HR_ACTIONS: readonly Action[] = [
   { key: 'manageVacancy', label: 'Vakansiyani tasdiqlash / boshqarish', group: 'Rekrutment' },
   { key: 'candidate', label: 'Nomzod bilan ishlash', group: 'Rekrutment', options: [{ value: 'propose', label: 'Taklif berish' }, { value: 'full', label: "To'liq" }] },
   { key: 'addEmployee', label: "Xodim qo'shish", group: 'Xodimlar' },
-  { key: 'approveL1', label: "1-bosqich tasdig'i", group: 'Hodisalar', options: [{ value: 'dept', label: "O'z bo'limi" }, { value: 'sick', label: 'Faqat kasallik' }, { value: 'all', label: 'Barchasi' }] },
+  { key: 'approveL1', label: "1-bosqich tasdig'i", group: 'Hodisalar', options: [{ value: 'dept', label: "O'z bo'limi" }, { value: 'hr', label: 'HR' }, { value: 'all', label: 'Barchasi' }] },
   { key: 'approveL2', label: "2-bosqich tasdig'i", group: 'Hodisalar' },
   { key: 'ownEventsOnly', label: "Faqat o'z hodisalari", group: 'Hodisalar' },
   { key: 'signOrder', label: 'Buyruqni imzolash', group: 'Buyruqlar' },

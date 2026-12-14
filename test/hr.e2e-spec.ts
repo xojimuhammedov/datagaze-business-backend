@@ -190,6 +190,7 @@ describe('HR (e2e)', () => {
     await http().patch('/api/hr/event-types/trip').set(as('dilshod')).send({ color: 'blue' }).expect(403);
     await http().patch('/api/hr/event-types/sick').set(as('malika')).send({ orderRequired: true }).expect(400);
     await http().patch('/api/hr/event-types/nope').set(as('malika')).send({ color: 'x' }).expect(400);
+    await http().patch('/api/hr/event-types/trip').set(as('malika')).send({ l2Approver: 'hr' }).expect(400); // 2-tasdiq faqat Rahbar
 
     await http().patch('/api/hr/event-types/day_off').set(as('malika')).send({ isActive: false }).expect(200);
     await http().post('/api/hr/events').set(as('otabek')).send({ employeeId: emp('otabek'), type: 'day_off', start: day(5), purpose: 'X' }).expect(400);

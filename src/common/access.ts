@@ -82,7 +82,7 @@ export function canApproveEvent(a: ActorAccess, ev: EventRef): boolean {
     const l1 = a.can.approveL1;
     if (l1 === 'all') return true;
     if (l1 === 'dept') return ev.employeeDeptId === a.departmentId;
-    if (l1 === 'sick') return ev.type === 'sick';
+    if (l1 === 'hr') return ev.type === 'sick'; // vaqtincha; to'liq jadval workflow modulida
     return false;
   }
   if (ev.status === 'approved_l1') return !!a.can.approveL2;
