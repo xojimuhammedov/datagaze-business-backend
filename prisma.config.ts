@@ -5,7 +5,7 @@ export default defineConfig({
   schema: 'prisma/schema.prisma',
   migrations: {
     path: 'prisma/migrations',
-    seed: 'tsx prisma/seed.ts',
+    seed: 'tsx --tsconfig prisma/tsconfig.seed.json prisma/seed.ts',
   },
   datasource: {
     url: env('DATABASE_URL'),

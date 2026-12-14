@@ -9,7 +9,7 @@ cd backend
 npm install            # .npmrc: legacy-peer-deps=true
 npm run db:up          # Postgres container (OrbStack) — localhost:5433
 npm run db:deploy      # migratsiyalarni qo'llash
-npm run db:seed        # frontend mock ma'lumotlarini yuklash (src/mock/*.js)
+npm run db:seed        # frontend mock ma'lumotlarini yuklash (../datagaze-business/src/shared/mock/*.ts)
 npm run start:dev      # API: http://localhost:4000/api · Swagger: http://localhost:4000/docs
 ```
 
@@ -24,6 +24,9 @@ npm run start:dev      # API: http://localhost:4000/api · Swagger: http://local
 | `db:seed` | Bazani tozalab, mock ma'lumotlar bilan qayta to'ldirish |
 | `db:reset` | Bazani butunlay qayta yaratish + seed |
 | `db:studio` | Prisma Studio — ma'lumotlarni brauzerda ko'rish |
+| `db:psql` | Bazaga psql (`npm run db:psql -- -c 'select 1'`) |
+| `db:migration:new` | Schema farqidan so'rovsiz migratsiya yaratish (`npm run db:migration:new -- <nom>`) |
+| `check` | tsc + lint + unit testlar (CI ham shuni ishlatadi) |
 | `test:e2e` | API testlari (seed qilingan bazaga qarshi, ma'lumotni o'zgartirmaydi) |
 
 ## Tuzilma
@@ -32,9 +35,9 @@ npm run start:dev      # API: http://localhost:4000/api · Swagger: http://local
 prisma/
   schema.prisma        # 40+ model: HR (xodim, vakansiya, hodisa, buyruq, tabel...) va Sales (bitim, pilot, tender, shartnoma, to'lov...)
   migrations/
-  seed.ts              # ../src/mock/hr.js va sales.js dan yuklaydi — ID'lar mock bilan bir xil (e7, dl8, k1)
+  seed.ts              # ../datagaze-business/src/shared/mock/{hr,sales,roles}.ts dan yuklaydi — ID'lar mock bilan bir xil (e7, dl8, k1)
 src/
-  admin/               # /api/admin — rollar va ruxsatlar katalogi (permissions.ts = ../src/mock/roles.js nusxasi)
+  admin/               # /api/admin — rollar va ruxsatlar katalogi (permissions.ts = ../datagaze-business/src/shared/mock/roles.ts nusxasi)
   common/              # zod yordamchilari, sana, x-user-id, Prisma xato filtri
   prisma/              # PrismaService (adapter-pg)
   hr/                  # /api/hr/...

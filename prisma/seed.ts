@@ -1,15 +1,15 @@
-// Frontend mock ma'lumotlarini (src/mock/*.js) bazaga yuklaydi — yagona manba.
+// Frontend mock ma'lumotlarini (../datagaze-business/src/shared/mock/*.ts) bazaga yuklaydi — yagona manba.
 // Ishga tushirish: npm run db:seed  (har safar bazani tozalab, qaytadan to'ldiradi)
 import 'dotenv/config';
 import { randomUUID } from 'node:crypto';
 import { PrismaPg } from '@prisma/adapter-pg';
 import { PrismaClient } from '../src/generated/prisma/client.js';
-// @ts-ignore — frontend JS fayllari, tiplari yo'q
-import * as H from '../../src/mock/hr.js';
+// @ts-ignore — frontend loyihasi (alias: prisma/tsconfig.seed.json)
+import * as H from '@/shared/mock/hr';
 // @ts-ignore
-import * as S from '../../src/mock/sales.js';
+import * as S from '@/shared/mock/sales';
 // @ts-ignore
-import * as R from '../../src/mock/roles.js';
+import * as R from '@/shared/mock/roles';
 import { EVENT_FLOW } from '../src/hr/event-types.js';
 
 const prisma = new PrismaClient({
@@ -23,7 +23,7 @@ const ts = (s: string) => new Date(`${s.replace(' ', 'T')}:00+05:00`);
 const big = (n?: number | null) => (n == null ? null : BigInt(n));
 
 // Xodim ID'lari UUID: mock ID (e1, e7…) → har seed'da yangi tasodifiy UUID.
-// Frontend mock sahifalari bilan bog'lash email orqali (src/api/org.js: legacyId).
+// Frontend mock sahifalari bilan bog'lash email orqali (datagaze-business: pages/hr/employees/helpers/normEmployee.ts, legacyId).
 const EMP = new Map<string, string>((H.employees as any[]).map((e) => [e.id, randomUUID()]));
 function eid(mockId: string): string;
 function eid(mockId: string | null | undefined): string | null;
@@ -97,7 +97,9 @@ async function seedHr() {
   });
 
   await prisma.candidateSource.createMany({ data: H.sources });
-  await prisma.rejectReason.createMany({ data: H.rejectReasons.map((name: string, i: number) => ({ name, sortOrder: i })) });
+  // Frontend reads these from the API now (datagaze-business bec1dd7), so the seed owns them.
+  const rejectReasons = ['Tajriba yetarli emas', 'Maosh kutilmasi mos emas', "Suhbatdan o'tmadi", 'Nomzod voz kechdi', 'Lokatsiya mos emas', 'Boshqa'];
+  await prisma.rejectReason.createMany({ data: rejectReasons.map((name: string, i: number) => ({ name, sortOrder: i })) });
   await prisma.eventTypeConfig.createMany({ data: Object.entries(EVENT_FLOW).map(([type, c]) => ({ type: type as any, ...c })) });
 
   await prisma.vacancy.createMany({
@@ -277,8 +279,9 @@ async function seedHr() {
     });
   }
 
+  // The TS frontend mocks no longer carry an AI log; seed it only if they do.
   await prisma.aiLog.createMany({
-    data: H.aiLog.map((l: any) => ({
+    data: ((H as any).aiLog ?? []).map((l: any) => ({
       id: l.id,
       at: ts(l.at),
       action: l.action,

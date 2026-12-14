@@ -47,7 +47,7 @@ model Position {
   isActive     Boolean    @default(true)
 }
 
-// Rol: sahifalar va amallar ruxsati (frontend src/mock/roles.js katalogi)
+// Rol: sahifalar va amallar ruxsati (frontend ../datagaze-business/src/shared/mock/roles.ts katalogi)
 model Role {
   id          String     @id @default(cuid())
   name        String     @unique

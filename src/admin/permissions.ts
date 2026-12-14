@@ -1,4 +1,4 @@
-// Ruxsatlar katalogi — frontend src/mock/roles.js (HR_PAGES, HR_ACTIONS, SALES_LEVELS) nusxasi.
+// Ruxsatlar katalogi — frontend ../datagaze-business/src/shared/mock/roles.ts (HR_PAGES, HR_ACTIONS, SALES_LEVELS) nusxasi.
 // Backend rootDir = src, shuning uchun frontend faylini import qila olmaydi — o'zgartirsangiz ikkalasini ham yangilang.
 import { z } from 'zod';
 

@@ -1,0 +1,7 @@
+{
+  // Seed reads the frontend mocks, which import each other through the frontend's `@/` alias.
+  "extends": "../tsconfig.json",
+  "compilerOptions": {
+    "paths": { "@/*": ["../../datagaze-business/src/*"] }
+  }
+}
