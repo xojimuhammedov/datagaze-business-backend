@@ -4,7 +4,7 @@ import { randomUUID } from 'node:crypto';
 import { mkdir, unlink, writeFile } from 'node:fs/promises';
 import { join } from 'node:path';
 import { z } from 'zod';
-import { type ActorAccess, actorFromRow, forbid, isAdmin } from '../common/access.js';
+import { type ActorAccess, actorFromRow, deptScope, forbid, isAdmin, requireCan, requireInScope } from '../common/access.js';
 import { addDays, today, ymd } from '../common/dates.js';
 import { claimed } from '../common/transition.js';
 import type { EventTypeConfig, Prisma } from '../generated/prisma/client.js';
@@ -34,7 +34,7 @@ import {
   stageKind,
   type WorkflowEvent,
 } from './event-workflow.js';
-import { empBrief, UPLOADS_DIR } from './staff.service.js';
+import { empBrief, empNoSalary, UPLOADS_DIR } from './staff.service.js';
 
 type Tx = Prisma.TransactionClient;
 type Db = PrismaService | Tx;
@@ -409,35 +409,65 @@ export class EventsService implements OnApplicationBootstrap {
   }
 
   // ---------- Buyruqlar ----------
-  orders(q: z.infer<typeof orderListQuery>) {
+  // Bo'lim doirasi: xodimning bo'limi bo'yicha (scope: 'dept')
+  private scopeWhere(a: ActorAccess) {
+    const dept = deptScope(a);
+    return dept ? { employee: { departmentId: dept } } : {};
+  }
+
+  // Buyruq yoki hodisa hisoboti egasining bo'limi actor doirasidami
+  private async employeeInScope(a: ActorAccess, employeeId: string) {
+    const e = await this.prisma.employee.findUnique({ where: { id: employeeId }, select: { departmentId: true } });
+    if (!e) throw new NotFoundException('Xodim topilmadi');
+    requireInScope(a, e.departmentId);
+  }
+
+  private async orderFor(id: string, a: ActorAccess) {
+    const o = await this.prisma.order.findUnique({ where: { id } });
+    if (!o) throw new NotFoundException('Buyruq topilmadi');
+    await this.employeeInScope(a, o.employeeId);
+    return o;
+  }
+
+  orders(q: z.infer<typeof orderListQuery>, a: ActorAccess) {
     return this.prisma.order.findMany({
-      where: { status: q.status, type: q.type, employeeId: q.employeeId },
+      where: { status: q.status, type: q.type, employeeId: q.employeeId, ...this.scopeWhere(a) },
       include: { employee: empBrief, signedBy: empBrief, event: true },
       orderBy: { date: 'desc' },
     });
   }
 
-  async order(id: string) {
-    const o = await this.prisma.order.findUnique({ where: { id }, include: { employee: { include: { position: true, department: true } }, signedBy: empBrief, event: true } });
+  async order(id: string, a: ActorAccess) {
+    const o = await this.prisma.order.findUnique({
+      where: { id },
+      include: { employee: { ...empNoSalary, include: { position: true, department: true } }, signedBy: empBrief, event: true },
+    });
     if (!o) throw new NotFoundException('Buyruq topilmadi');
+    requireInScope(a, o.employee.departmentId);
     return o;
   }
 
-  createOrder(dto: z.infer<typeof createOrderSchema>) {
+  async createOrder(dto: z.infer<typeof createOrderSchema>, a: ActorAccess) {
+    requireCan(a, 'editOrder');
+    await this.employeeInScope(a, dto.employeeId);
     return this.prisma.$transaction(async (tx) =>
       tx.order.create({ data: { ...dto, number: dto.number ?? (await this.nextOrderNumber(tx, dto.type)) } }),
     );
   }
 
-  async reviewOrder(id: string) {
-    const o = await this.prisma.order.findUniqueOrThrow({ where: { id } });
+  async reviewOrder(id: string, a: ActorAccess) {
+    requireCan(a, 'editOrder');
+    const o = await this.orderFor(id, a);
     if (o.status !== 'draft') throw new BadRequestException('Faqat qoralama tekshiriladi');
     claimed(await this.prisma.order.updateMany({ where: { id, status: 'draft' }, data: { status: 'reviewed' } }));
     return this.prisma.order.findUniqueOrThrow({ where: { id } });
   }
 
   // Imzolash: bog'langan hodisa faollashadi, safar/trening uchun hisobot muddati qo'yiladi
-  async signOrder(id: string, actor: string) {
+  async signOrder(id: string, a: ActorAccess) {
+    requireCan(a, 'signOrder');
+    await this.orderFor(id, a);
+    const actor = a.id;
     return this.prisma.$transaction(async (tx) => {
       const o = await tx.order.findUniqueOrThrow({ where: { id }, include: { event: true } });
       if (o.status !== 'draft' && o.status !== 'reviewed') throw new BadRequestException('Buyruq imzolash bosqichida emas');
@@ -450,8 +480,10 @@ export class EventsService implements OnApplicationBootstrap {
     });
   }
 
-  async cancelOrder(id: string, dto: z.infer<typeof cancelOrderSchema>) {
-    const o = await this.prisma.order.findUniqueOrThrow({ where: { id } });
+  // Qoralamani — editOrder (yoki signOrder), imzolanganini — faqat signOrder
+  async cancelOrder(id: string, dto: z.infer<typeof cancelOrderSchema>, a: ActorAccess) {
+    const o = await this.orderFor(id, a);
+    if (o.status === 'signed' ? !a.can.signOrder : !a.can.editOrder && !a.can.signOrder) forbid();
     if (o.status === 'cancelled') throw new BadRequestException('Buyruq allaqachon bekor qilingan');
     claimed(await this.prisma.order.updateMany({ where: { id, status: o.status }, data: { status: 'cancelled', replacedBy: dto.replacedBy } }));
     return this.prisma.order.findUniqueOrThrow({ where: { id } });
@@ -467,22 +499,29 @@ export class EventsService implements OnApplicationBootstrap {
   }
 
   // ---------- Hisobotlar ----------
-  reports(q: z.infer<typeof reportListQuery>) {
+  reports(q: z.infer<typeof reportListQuery>, a: ActorAccess) {
     return this.prisma.report.findMany({
-      where: { status: q.status, employeeId: q.employeeId },
+      where: { status: q.status, employeeId: q.employeeId, ...this.scopeWhere(a) },
       include: { employee: empBrief, event: true },
       orderBy: { due: 'asc' },
     });
   }
 
-  async submitReport(id: string, dto: z.infer<typeof submitReportSchema>) {
-    const r = await this.prisma.report.findUniqueOrThrow({ where: { id } });
+  // Hodisa hisobotini egasi yoki hodisa yaratuvchisi topshiradi
+  async submitReport(id: string, dto: z.infer<typeof submitReportSchema>, a: ActorAccess) {
+    const r = await this.prisma.report.findUnique({ where: { id }, include: { event: { select: { createdById: true } } } });
+    if (!r) throw new NotFoundException('Hisobot topilmadi');
+    if (r.employeeId !== a.id && r.event?.createdById !== a.id) forbid();
     if (r.status !== 'due' && r.status !== 'returned') throw new BadRequestException('Hisobot allaqachon topshirilgan');
     claimed(await this.prisma.report.updateMany({ where: { id, status: r.status }, data: { ...dto, status: 'submitted', submittedAt: today() } }));
     return this.prisma.report.findUniqueOrThrow({ where: { id } });
   }
 
-  async reviewReport(id: string, accept: boolean) {
+  async reviewReport(id: string, accept: boolean, a: ActorAccess) {
+    requireCan(a, 'reviewReport');
+    const own = await this.prisma.report.findUnique({ where: { id }, select: { employeeId: true } });
+    if (!own) throw new NotFoundException('Hisobot topilmadi');
+    await this.employeeInScope(a, own.employeeId);
     return this.prisma.$transaction(async (tx) => {
       const r = await tx.report.findUniqueOrThrow({ where: { id } });
       if (r.status !== 'submitted') throw new BadRequestException('Faqat topshirilgan hisobot ko‘rib chiqiladi');

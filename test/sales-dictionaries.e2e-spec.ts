@@ -39,7 +39,7 @@ describe('Sales spravochniklari (e2e)', () => {
     app.useGlobalFilters(new PrismaExceptionFilter());
     await app.init();
     prisma = app.get(PrismaService);
-    const res = await http().get('/api/hr/employees');
+    const res = await http().get('/api/hr/employees/brief');
     for (const e of res.body as { id: string; email: string }[]) ids[e.email] = e.id;
     // Seed'da Sales admin rolli xodim yo'q — vaqtincha beriladi
     rustamRole = (await prisma.employee.findUniqueOrThrow({ where: { id: emp('rustam') } })).roleId;

@@ -1,13 +1,9 @@
 import { BadRequestException, ConflictException, Injectable, NotFoundException } from '@nestjs/common';
+import { isFullAdminRole as isFullAdmin, type RoleState } from '../common/access.js';
 import type { Prisma } from '../generated/prisma/client.js';
 import { PrismaService } from '../prisma/prisma.service.js';
 import type { CreateRole, UpdateRole } from './admin.schemas.js';
 import { EMPTY_CAN, type RoleCan } from './permissions.js';
-
-type RoleState = { isActive: boolean; pages: string[]; can: unknown };
-
-// To'liq admin: "Admin sozlamalari" sahifasi + admin: 'all' + faol
-const isFullAdmin = (r: RoleState) => r.isActive && r.pages.includes('admin') && (r.can as RoleCan)?.admin === 'all';
 
 @Injectable()
 export class RolesService {

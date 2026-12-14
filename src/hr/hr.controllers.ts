@@ -2,8 +2,8 @@ import { BadRequestException, Body, Controller, Delete, Get, HttpCode, Param, Pa
 import { FileInterceptor } from '@nestjs/platform-express';
 import { ApiTags } from '@nestjs/swagger';
 import { z } from 'zod';
-import { type ActorAccess, ActorAccessPipe, requireAdmin } from '../common/access.js';
-import { Actor, requireActor } from '../common/actor.js';
+import { type ActorAccess, ActorAccessPipe, requireAdmin, requireValue, SetupActorPipe } from '../common/access.js';
+import { Actor } from '../common/actor.js';
 import { empIdParam, idParam } from '../common/zod.js';
 import type { EventType } from '../generated/prisma/enums.js';
 import { eventFileUpload, EventsService, type UploadedDoc } from './events.service.js';
@@ -14,6 +14,9 @@ import { photoUpload, StaffService, type UploadedImage } from './staff.service.j
 import { WorkforceService } from './workforce.service.js';
 
 type I<T extends z.ZodType> = z.infer<T>;
+
+// Nomzod va arizalarni o'zgartirish — candidate: 'full' ('propose' faqat taklif yuboradi)
+const requireCandidateEditor = (a: ActorAccess) => requireValue(a, 'candidate', ['full']);
 
 // ---------- Tuzilma va xodimlar ----------
 @ApiTags('HR · Xodimlar')
@@ -27,18 +30,18 @@ export class StaffController {
   }
 
   @Post('departments')
-  createDepartment(@Body({ schema: H.departmentSchema }) body: I<typeof H.departmentSchema>) {
-    return this.staff.createDepartment(body);
+  createDepartment(@Body({ schema: H.departmentSchema }) body: I<typeof H.departmentSchema>, @Actor(SetupActorPipe) a: ActorAccess) {
+    return this.staff.createDepartment(body, a);
   }
 
   @Patch('departments/:id')
-  updateDepartment(@Param('id', { schema: idParam }) id: string, @Body({ schema: H.updateDepartmentSchema }) body: I<typeof H.updateDepartmentSchema>) {
-    return this.staff.updateDepartment(id, body);
+  updateDepartment(@Param('id', { schema: idParam }) id: string, @Body({ schema: H.updateDepartmentSchema }) body: I<typeof H.updateDepartmentSchema>, @Actor(SetupActorPipe) a: ActorAccess) {
+    return this.staff.updateDepartment(id, body, a);
   }
 
   @Delete('departments/:id')
-  removeDepartment(@Param('id', { schema: idParam }) id: string) {
-    return this.staff.removeDepartment(id);
+  removeDepartment(@Param('id', { schema: idParam }) id: string, @Actor(SetupActorPipe) a: ActorAccess) {
+    return this.staff.removeDepartment(id, a);
   }
 
   @Get('positions')
@@ -47,67 +50,73 @@ export class StaffController {
   }
 
   @Post('positions')
-  createPosition(@Body({ schema: H.positionSchema }) body: I<typeof H.positionSchema>) {
-    return this.staff.createPosition(body);
+  createPosition(@Body({ schema: H.positionSchema }) body: I<typeof H.positionSchema>, @Actor(SetupActorPipe) a: ActorAccess) {
+    return this.staff.createPosition(body, a);
   }
 
   @Patch('positions/:id')
-  updatePosition(@Param('id', { schema: idParam }) id: string, @Body({ schema: H.updatePositionSchema }) body: I<typeof H.updatePositionSchema>) {
-    return this.staff.updatePosition(id, body);
+  updatePosition(@Param('id', { schema: idParam }) id: string, @Body({ schema: H.updatePositionSchema }) body: I<typeof H.updatePositionSchema>, @Actor(SetupActorPipe) a: ActorAccess) {
+    return this.staff.updatePosition(id, body, a);
   }
 
   @Delete('positions/:id')
-  removePosition(@Param('id', { schema: idParam }) id: string) {
-    return this.staff.removePosition(id);
+  removePosition(@Param('id', { schema: idParam }) id: string, @Actor(SetupActorPipe) a: ActorAccess) {
+    return this.staff.removePosition(id, a);
+  }
+
+  // Rol almashtirgich uchun (autentifikatsiyagacha): actorsiz, maoshsiz. :id dan oldin turishi shart
+  @Get('employees/brief')
+  employeesBrief() {
+    return this.staff.employeesBrief();
   }
 
   @Get('employees')
-  employees(@Query({ schema: H.employeeListQuery }) q: I<typeof H.employeeListQuery>) {
-    return this.staff.employees(q);
+  employees(@Query({ schema: H.employeeListQuery }) q: I<typeof H.employeeListQuery>, @Actor(SetupActorPipe) a: ActorAccess) {
+    return this.staff.employees(q, a);
   }
 
   @Get('employees/:id')
-  employee(@Param('id', { schema: empIdParam }) id: string) {
-    return this.staff.employee(id);
+  employee(@Param('id', { schema: empIdParam }) id: string, @Actor(SetupActorPipe) a: ActorAccess) {
+    return this.staff.employee(id, a);
   }
 
   @Post('employees')
-  createEmployee(@Body({ schema: H.createEmployeeSchema }) body: H.CreateEmployee) {
-    return this.staff.createEmployee(body);
+  createEmployee(@Body({ schema: H.createEmployeeSchema }) body: H.CreateEmployee, @Actor(SetupActorPipe) a: ActorAccess) {
+    return this.staff.createEmployee(body, a);
   }
 
   @Patch('employees/:id')
-  updateEmployee(@Param('id', { schema: empIdParam }) id: string, @Body({ schema: H.updateEmployeeSchema }) body: H.UpdateEmployee) {
-    return this.staff.updateEmployee(id, body);
+  updateEmployee(@Param('id', { schema: empIdParam }) id: string, @Body({ schema: H.updateEmployeeSchema }) body: H.UpdateEmployee, @Actor(SetupActorPipe) a: ActorAccess) {
+    return this.staff.updateEmployee(id, body, a);
   }
 
   // Bog'langan yozuvlari (hodisa, buyruq, bitim…) bor xodim o'chirilmaydi — ishdan bo'shatiladi
   @Delete('employees/:id')
-  removeEmployee(@Param('id', { schema: empIdParam }) id: string) {
-    return this.staff.removeEmployee(id);
+  removeEmployee(@Param('id', { schema: empIdParam }) id: string, @Actor(SetupActorPipe) a: ActorAccess) {
+    return this.staff.removeEmployee(id, a);
   }
 
   // Rasm: multipart/form-data, maydon nomi "file" (jpg/png/webp, 5 MB gacha)
   @Post('employees/:id/photo')
   @UseInterceptors(FileInterceptor('file', photoUpload))
-  uploadPhoto(@Param('id', { schema: empIdParam }) id: string, @UploadedFile() file: UploadedImage | undefined) {
+  uploadPhoto(@Param('id', { schema: empIdParam }) id: string, @UploadedFile() file: UploadedImage | undefined, @Actor(SetupActorPipe) a: ActorAccess) {
     if (!file) throw new BadRequestException('Rasm fayli yuborilmadi (maydon: file)');
-    return this.staff.setPhoto(id, file);
+    return this.staff.setPhoto(id, file, a);
   }
 
   @Delete('employees/:id/photo')
-  removePhoto(@Param('id', { schema: empIdParam }) id: string) {
-    return this.staff.setPhoto(id, null);
+  removePhoto(@Param('id', { schema: empIdParam }) id: string, @Actor(SetupActorPipe) a: ActorAccess) {
+    return this.staff.setPhoto(id, null, a);
   }
 
   @Post('employees/:id/salary')
-  salary(@Param('id', { schema: empIdParam }) id: string, @Body({ schema: H.salaryChangeSchema }) body: I<typeof H.salaryChangeSchema>) {
-    return this.staff.changeSalary(id, body);
+  salary(@Param('id', { schema: empIdParam }) id: string, @Body({ schema: H.salaryChangeSchema }) body: I<typeof H.salaryChangeSchema>, @Actor(SetupActorPipe) a: ActorAccess) {
+    return this.staff.changeSalary(id, body, a);
   }
 
   @Post('employees/:id/dismiss')
-  dismiss(@Param('id', { schema: empIdParam }) id: string, @Body({ schema: H.dismissSchema }) body: I<typeof H.dismissSchema>) {
-    return this.staff.dismiss(id, body);
+  dismiss(@Param('id', { schema: empIdParam }) id: string, @Body({ schema: H.dismissSchema }) body: I<typeof H.dismissSchema>, @Actor(SetupActorPipe) a: ActorAccess) {
+    return this.staff.dismiss(id, body, a);
   }
 }
 
@@ -168,32 +177,38 @@ export class RecruitingController {
   }
 
   @Post('candidates')
-  createCandidate(@Body({ schema: H.createCandidateSchema }) body: H.CreateCandidate) {
+  createCandidate(@Body({ schema: H.createCandidateSchema }) body: H.CreateCandidate, @Actor(ActorAccessPipe) a: ActorAccess) {
+    requireCandidateEditor(a);
     return this.rec.createCandidate(body);
   }
 
   @Patch('candidates/:id')
-  updateCandidate(@Param('id', { schema: idParam }) id: string, @Body({ schema: H.updateCandidateSchema }) body: I<typeof H.updateCandidateSchema>) {
+  updateCandidate(@Param('id', { schema: idParam }) id: string, @Body({ schema: H.updateCandidateSchema }) body: I<typeof H.updateCandidateSchema>, @Actor(ActorAccessPipe) a: ActorAccess) {
+    requireCandidateEditor(a);
     return this.rec.updateCandidate(id, body);
   }
 
   @Post('applications')
-  createApplication(@Body({ schema: H.createApplicationSchema }) body: I<typeof H.createApplicationSchema>) {
+  createApplication(@Body({ schema: H.createApplicationSchema }) body: I<typeof H.createApplicationSchema>, @Actor(ActorAccessPipe) a: ActorAccess) {
+    requireCandidateEditor(a);
     return this.rec.createApplication(body);
   }
 
   @Post('applications/:id/status')
-  applicationStatus(@Param('id', { schema: idParam }) id: string, @Body({ schema: H.applicationStatusSchema }) body: I<typeof H.applicationStatusSchema>) {
+  applicationStatus(@Param('id', { schema: idParam }) id: string, @Body({ schema: H.applicationStatusSchema }) body: I<typeof H.applicationStatusSchema>, @Actor(ActorAccessPipe) a: ActorAccess) {
+    requireCandidateEditor(a);
     return this.rec.setApplicationStatus(id, body);
   }
 
   @Post('applications/:id/interviews')
-  createInterview(@Param('id', { schema: idParam }) id: string, @Body({ schema: H.createInterviewSchema }) body: I<typeof H.createInterviewSchema>) {
+  createInterview(@Param('id', { schema: idParam }) id: string, @Body({ schema: H.createInterviewSchema }) body: I<typeof H.createInterviewSchema>, @Actor(ActorAccessPipe) a: ActorAccess) {
+    requireCandidateEditor(a);
     return this.rec.createInterview(id, body);
   }
 
   @Patch('interviews/:id')
-  updateInterview(@Param('id', { schema: idParam }) id: string, @Body({ schema: H.updateInterviewSchema }) body: I<typeof H.updateInterviewSchema>) {
+  updateInterview(@Param('id', { schema: idParam }) id: string, @Body({ schema: H.updateInterviewSchema }) body: I<typeof H.updateInterviewSchema>, @Actor(ActorAccessPipe) a: ActorAccess) {
+    requireCandidateEditor(a);
     return this.rec.updateInterview(id, body);
   }
 
@@ -264,53 +279,53 @@ export class EventsController {
   }
 
   @Get('orders')
-  orders(@Query({ schema: H.orderListQuery }) q: I<typeof H.orderListQuery>) {
-    return this.ev.orders(q);
+  orders(@Query({ schema: H.orderListQuery }) q: I<typeof H.orderListQuery>, @Actor(ActorAccessPipe) a: ActorAccess) {
+    return this.ev.orders(q, a);
   }
 
   @Get('orders/:id')
-  order(@Param('id', { schema: idParam }) id: string) {
-    return this.ev.order(id);
+  order(@Param('id', { schema: idParam }) id: string, @Actor(ActorAccessPipe) a: ActorAccess) {
+    return this.ev.order(id, a);
   }
 
   @Post('orders')
-  createOrder(@Body({ schema: H.createOrderSchema }) body: I<typeof H.createOrderSchema>) {
-    return this.ev.createOrder(body);
+  createOrder(@Body({ schema: H.createOrderSchema }) body: I<typeof H.createOrderSchema>, @Actor(ActorAccessPipe) a: ActorAccess) {
+    return this.ev.createOrder(body, a);
   }
 
   @Post('orders/:id/review')
-  reviewOrder(@Param('id', { schema: idParam }) id: string) {
-    return this.ev.reviewOrder(id);
+  reviewOrder(@Param('id', { schema: idParam }) id: string, @Actor(ActorAccessPipe) a: ActorAccess) {
+    return this.ev.reviewOrder(id, a);
   }
 
   @Post('orders/:id/sign')
-  signOrder(@Param('id', { schema: idParam }) id: string, @Actor() actor: string | null) {
-    return this.ev.signOrder(id, requireActor(actor));
+  signOrder(@Param('id', { schema: idParam }) id: string, @Actor(ActorAccessPipe) a: ActorAccess) {
+    return this.ev.signOrder(id, a);
   }
 
   @Post('orders/:id/cancel')
-  cancelOrder(@Param('id', { schema: idParam }) id: string, @Body({ schema: H.cancelOrderSchema }) body: I<typeof H.cancelOrderSchema>) {
-    return this.ev.cancelOrder(id, body);
+  cancelOrder(@Param('id', { schema: idParam }) id: string, @Body({ schema: H.cancelOrderSchema }) body: I<typeof H.cancelOrderSchema>, @Actor(ActorAccessPipe) a: ActorAccess) {
+    return this.ev.cancelOrder(id, body, a);
   }
 
   @Get('reports')
-  reports(@Query({ schema: H.reportListQuery }) q: I<typeof H.reportListQuery>) {
-    return this.ev.reports(q);
+  reports(@Query({ schema: H.reportListQuery }) q: I<typeof H.reportListQuery>, @Actor(ActorAccessPipe) a: ActorAccess) {
+    return this.ev.reports(q, a);
   }
 
   @Post('reports/:id/submit')
-  submitReport(@Param('id', { schema: idParam }) id: string, @Body({ schema: H.submitReportSchema }) body: I<typeof H.submitReportSchema>) {
-    return this.ev.submitReport(id, body);
+  submitReport(@Param('id', { schema: idParam }) id: string, @Body({ schema: H.submitReportSchema }) body: I<typeof H.submitReportSchema>, @Actor(ActorAccessPipe) a: ActorAccess) {
+    return this.ev.submitReport(id, body, a);
   }
 
   @Post('reports/:id/accept')
-  acceptReport(@Param('id', { schema: idParam }) id: string) {
-    return this.ev.reviewReport(id, true);
+  acceptReport(@Param('id', { schema: idParam }) id: string, @Actor(ActorAccessPipe) a: ActorAccess) {
+    return this.ev.reviewReport(id, true, a);
   }
 
   @Post('reports/:id/return')
-  returnReport(@Param('id', { schema: idParam }) id: string) {
-    return this.ev.reviewReport(id, false);
+  returnReport(@Param('id', { schema: idParam }) id: string, @Actor(ActorAccessPipe) a: ActorAccess) {
+    return this.ev.reviewReport(id, false, a);
   }
 }
 
@@ -321,8 +336,8 @@ export class WorkforceController {
   constructor(private readonly wf: WorkforceService) {}
 
   @Get('dashboard')
-  dashboard() {
-    return this.wf.dashboard();
+  dashboard(@Actor(ActorAccessPipe) a: ActorAccess) {
+    return this.wf.dashboard(a);
   }
 
   @Get('approvals')
@@ -331,38 +346,38 @@ export class WorkforceController {
   }
 
   @Get('signals')
-  signals(@Query({ schema: H.signalListQuery }) q: I<typeof H.signalListQuery>) {
-    return this.wf.signals(q);
+  signals(@Query({ schema: H.signalListQuery }) q: I<typeof H.signalListQuery>, @Actor(ActorAccessPipe) a: ActorAccess) {
+    return this.wf.signals(q, a);
   }
 
   @Post('signals/:id/close')
-  closeSignal(@Param('id', { schema: idParam }) id: string, @Body({ schema: H.closeSignalSchema }) body: I<typeof H.closeSignalSchema>) {
-    return this.wf.closeSignal(id, body.note);
+  closeSignal(@Param('id', { schema: idParam }) id: string, @Body({ schema: H.closeSignalSchema }) body: I<typeof H.closeSignalSchema>, @Actor(ActorAccessPipe) a: ActorAccess) {
+    return this.wf.closeSignal(id, body.note, a);
   }
 
   @Get('checklists')
-  checklists(@Query({ schema: H.checklistListQuery }) q: I<typeof H.checklistListQuery>) {
-    return this.wf.checklists(q);
+  checklists(@Query({ schema: H.checklistListQuery }) q: I<typeof H.checklistListQuery>, @Actor(ActorAccessPipe) a: ActorAccess) {
+    return this.wf.checklists(q, a);
   }
 
   @Get('checklists/:id')
-  checklist(@Param('id', { schema: idParam }) id: string) {
-    return this.wf.checklist(id);
+  checklist(@Param('id', { schema: idParam }) id: string, @Actor(ActorAccessPipe) a: ActorAccess) {
+    return this.wf.checklist(id, a);
   }
 
   @Post('checklists')
-  createChecklist(@Body({ schema: H.createChecklistSchema }) body: I<typeof H.createChecklistSchema>) {
-    return this.wf.createChecklist(body);
+  createChecklist(@Body({ schema: H.createChecklistSchema }) body: I<typeof H.createChecklistSchema>, @Actor(ActorAccessPipe) a: ActorAccess) {
+    return this.wf.createChecklist(body, a);
   }
 
   @Patch('checklist-items/:id')
-  checklistItem(@Param('id', { schema: idParam }) id: string, @Body({ schema: H.checklistItemSchema }) body: I<typeof H.checklistItemSchema>) {
-    return this.wf.setItemDone(id, body.done);
+  checklistItem(@Param('id', { schema: idParam }) id: string, @Body({ schema: H.checklistItemSchema }) body: I<typeof H.checklistItemSchema>, @Actor(ActorAccessPipe) a: ActorAccess) {
+    return this.wf.setItemDone(id, body.done, a);
   }
 
   @Get('attendance')
-  attendance(@Query({ schema: H.attendanceQuery }) q: I<typeof H.attendanceQuery>) {
-    return this.wf.attendance(q);
+  attendance(@Query({ schema: H.attendanceQuery }) q: I<typeof H.attendanceQuery>, @Actor(ActorAccessPipe) a: ActorAccess) {
+    return this.wf.attendance(q, a);
   }
 
   @Get('timesheets')
@@ -371,13 +386,13 @@ export class WorkforceController {
   }
 
   @Get('timesheets/:month')
-  timesheet(@Param('month', { schema: H.monthParam }) month: string) {
-    return this.wf.timesheet(month);
+  timesheet(@Param('month', { schema: H.monthParam }) month: string, @Actor(ActorAccessPipe) a: ActorAccess) {
+    return this.wf.timesheet(month, a);
   }
 
   @Post('timesheets/:month/status')
-  timesheetStatus(@Param('month', { schema: H.monthParam }) month: string, @Body({ schema: H.timesheetStatusSchema }) body: I<typeof H.timesheetStatusSchema>) {
-    return this.wf.setTimesheetStatus(month, body.status);
+  timesheetStatus(@Param('month', { schema: H.monthParam }) month: string, @Body({ schema: H.timesheetStatusSchema }) body: I<typeof H.timesheetStatusSchema>, @Actor(ActorAccessPipe) a: ActorAccess) {
+    return this.wf.setTimesheetStatus(month, body.status, a);
   }
 
   @Get('dictionaries')
@@ -386,8 +401,8 @@ export class WorkforceController {
   }
 
   @Post('dictionaries/sources')
-  createSource(@Body({ schema: H.sourceSchema }) body: I<typeof H.sourceSchema>) {
-    return this.wf.createSource(body.name);
+  createSource(@Body({ schema: H.sourceSchema }) body: I<typeof H.sourceSchema>, @Actor(ActorAccessPipe) a: ActorAccess) {
+    return this.wf.createSource(body.name, a);
   }
 
   @Get('ai-log')

@@ -11,7 +11,7 @@ Backend:
 
 - `setApplicationStatus`: spec'dagi o'tish jadvali, noto'g'ri o'tish — 400, parallel o'zgarish — 409 (`claimed`).
 - Qo'lda baholash (Q31): `new → scored` faqat `score` (0–100) va `summary` bilan.
-- Migratsiya: `Employee.salary` nullable (hozir `BigInt NOT NULL`). Maoshsiz ishga olingan xodimga maoshni keyin `salary: 'edit'` egasi oddiy **Maosh o'zgarishi** (sabab `hire`) bilan kiritadi (Q10, Q19). Maosh ko'rsatiladigan joylar `null` ga chidamli bo'ladi.
+- `Employee.salary` 01-tiketda nullable qilingan. Maoshsiz ishga olingan xodimga maoshni keyin `salary: 'edit'` egasi oddiy **Maosh o'zgarishi** (sabab `hire`) bilan kiritadi (Q10, Q19). Maosh ko'rsatiladigan joylar `null` ga chidamli bo'ladi.
 - `POST /hr/applications/:id/hire` (`candidate: 'full'`): tanada boshlash sanasi, sinov muddati tugashi, ixtiyoriy maosh (faqat `salary: 'edit'` bilan). Bitta tranzaksiyada:
   - ariza `offer → hired`;
   - xodim `pending_hire` (bo'lim va lavozim vakansiyadan, kontaktlar nomzoddan);

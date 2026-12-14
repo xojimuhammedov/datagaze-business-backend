@@ -29,7 +29,7 @@ describe('Datagaze CRM API (e2e)', () => {
     app.useGlobalPipes(new StandardSchemaValidationPipe());
     app.useGlobalFilters(new PrismaExceptionFilter());
     await app.init();
-    const res = await request(app.getHttpServer()).get('/api/hr/employees');
+    const res = await request(app.getHttpServer()).get('/api/hr/employees/brief');
     for (const e of res.body as { id: string; email: string }[]) ids[e.email] = e.id;
   });
 

@@ -1,6 +1,6 @@
 # Server ruxsatlari, maoshni yashirish va ko'rish doirasi
 
-Status: ready-for-agent
+Status: resolved
 
 Spec: `../spec.md` (Q1, Q7, Q8, Q12, Q26 va "Ruxsatlar jadvali")
 
@@ -30,3 +30,21 @@ Spec: `../spec.md` (Q1, Q7, Q8, Q12, Q26 va "Ruxsatlar jadvali")
 - `signOrder` ruxsatisiz actor bilan `POST /hr/orders/:id/sign` — 403.
 - Bo'lim boshlig'i boshqa bo'lim xodimini ro'yxatda ko'rmaydi.
 - `npm run check` o'tadi.
+
+## Comments
+
+**2026-12-14 — bajarildi (backend + frontend, `hr-zanjir` branchlari).** Spec'dan tashqari qo'shilganlar:
+
+- **Boshlang'ich sozlash (`SetupActorPipe`).** Bazada to'liq admin rolli faol xodim bo'lmasa, sozlash endpointlari (rollar, bo'limlar, lavozimlar, xodimlar) sarlavhasiz so'rovni vaqtincha to'liq admin sifatida qabul qiladi. Aks holda tizimni birinchi marta sozlab bo'lmasdi (umumiy dev serverda ham admin xodim yo'q).
+- **Rollar (`/admin/roles`) yozish** — `admin: 'all'`. Avval himoyasiz edi.
+- **Xodimga rol berish yoki rolini o'zgartirish** — faqat `admin: 'all'`. Aks holda `addEmployee` egasi (HR) o'ziga admin rolini bera olardi.
+- **`Employee.salary` nullable** (07-tiketdan ko'chirildi): `salary: 'edit'` siz yaratilgan xodim maoshsiz saqlanadi, maosh tarixiga yozuv tushmaydi.
+- **Javoblardagi ichki xodim** (buyruq, cheklist, tabel qatori) — `omit: { salary: true }`.
+- **`POST /hr/dictionaries/sources`** — `candidate: 'full'` yoki `admin: 'all'`.
+- e2e fayllar ketma-ket ishlaydi (`fileParallelism: false`): sozlash rejimi butun bazaga bog'liq, fayllar rollarni vaqtincha o'zgartiradi.
+
+Keyinga qoldi:
+- GET ro'yxatlar sahifa ruxsati (`pages`) bilan cheklanmagan, faqat doira bilan. Masalan, rolsiz yoki Sales xodimi buyruqlar ro'yxatini (maoshsiz) o'qiy oladi.
+- Nomzodning `expectedSalary` maydoni yashirilmaydi.
+
+**Deploy:** frontend `GET /hr/employees/brief` ni chaqiradi — backend bilan bir vaqtda chiqishi kerak.

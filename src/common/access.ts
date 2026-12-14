@@ -6,6 +6,8 @@ import { requireActor } from './actor.js';
 // Amal bajaruvchi va uning rol ruxsatlari. Qoidalar frontend src/shared/helpers/access.ts bilan bir xil.
 export interface ActorAccess {
   id: string;
+  // Boshlang'ich sozlash (bazada to'liq admin xodim yo'q): sarlavhasiz so'rov — vaqtinchalik to'liq admin, id bo'sh
+  bootstrap?: boolean;
   departmentId: string;
   can: RoleCan;
   scope: 'all' | 'dept';
@@ -46,6 +48,31 @@ export async function loadActor(prisma: PrismaService, actorId: string): Promise
   return actorFromRow(e);
 }
 
+// ---------- Boshlang'ich sozlash ----------
+
+// To'liq admin rol: "Admin sozlamalari" sahifasi + admin: 'all' + faol
+export type RoleState = { isActive: boolean; pages: string[]; can: unknown };
+export const isFullAdminRole = (r: RoleState) => r.isActive && r.pages.includes('admin') && (r.can as RoleCan)?.admin === 'all';
+
+// Bazada to'liq admin rolli faol xodim bo'lmasa — tizim hali sozlanmagan (frontend BOOTSTRAP_ROLE bilan bir xil ma'no)
+export async function isBootstrap(prisma: PrismaService): Promise<boolean> {
+  const holders = await prisma.employee.findMany({
+    where: { status: { not: 'dismissed' }, role: { isActive: true, pages: { has: 'admin' } } },
+    select: { role: { select: { isActive: true, pages: true, can: true } } },
+  });
+  return !holders.some((e) => e.role && isFullAdminRole(e.role));
+}
+
+export const BOOTSTRAP_ACTOR: ActorAccess = {
+  id: '',
+  bootstrap: true,
+  departmentId: '',
+  can: { admin: 'all', addEmployee: true } as RoleCan,
+  scope: 'all',
+  salary: 'edit',
+  sales: null,
+};
+
 // `@Actor(ActorAccessPipe) a: ActorAccess` — x-user-id majburiy, xodim va rol ruxsatlari yuklanadi
 @Injectable()
 export class ActorAccessPipe implements PipeTransform<string | null, Promise<ActorAccess>> {
@@ -56,7 +83,33 @@ export class ActorAccessPipe implements PipeTransform<string | null, Promise<Act
   }
 }
 
+// Sozlash endpointlari (rollar, bo'limlar, lavozimlar, xodimlar): x-user-id bo'lsa — odatdagidek;
+// bo'lmasa va tizim hali sozlanmagan bo'lsa — BOOTSTRAP_ACTOR, aks holda 400
+@Injectable()
+export class SetupActorPipe implements PipeTransform<string | null, Promise<ActorAccess>> {
+  constructor(private readonly prisma: PrismaService) {}
+
+  async transform(value: string | null) {
+    if (!value && (await isBootstrap(this.prisma))) return BOOTSTRAP_ACTOR;
+    return loadActor(this.prisma, requireActor(value));
+  }
+}
+
 export const isAdmin = (a: ActorAccess) => a.can.admin === 'all';
+
+// Ruxsat qiymatlardan biriga tengmi (masalan timesheet: 'prepare' | 'all')
+export const canValue = (a: ActorAccess, key: string, values: readonly unknown[]) => values.includes(a.can[key]);
+
+export function requireValue(a: ActorAccess, key: string, values: readonly unknown[]) {
+  if (!canValue(a, key, values)) forbid();
+}
+
+// Bo'lim doirasi: scope 'dept' — faqat actor bo'limi
+export const deptScope = (a: ActorAccess): string | undefined => (a.scope === 'dept' ? a.departmentId : undefined);
+
+export function requireInScope(a: ActorAccess, departmentId: string) {
+  if (a.scope === 'dept' && departmentId !== a.departmentId) forbid();
+}
 
 export function requireCan(a: ActorAccess, key: string) {
   if (!a.can[key]) forbid();
@@ -77,6 +130,16 @@ export function requireSalesDictEditor(a: ActorAccess) {
 // Hodisa ruxsatlari: src/hr/event-workflow.ts
 
 // ---------- Maosh ----------
+
+// Xodim yozuvidagi maosh maydonlari (salary, salaryHistory) — salary ruxsati bo'lmasa javobdan olib tashlanadi
+export function hideEmployeeSalary<T extends object>(a: ActorAccess, e: T): T {
+  if (a.salary) return e;
+  const out = { ...e } as Record<string, unknown>;
+  delete out.salary;
+  delete out.salaryHistory;
+  return out as T;
+}
+
 const SALARY_KEYS = ['salaryMin', 'salaryMax'] as const;
 
 export function hideSalary<T extends object>(a: ActorAccess, v: T): T {

@@ -85,7 +85,7 @@ model Employee {
   email        String         @unique
   birthDate    DateTime?      @db.Date
   photoUrl     String? // /uploads/employees/<fayl> — POST /api/hr/employees/:id/photo
-  salary       BigInt
+  salary       BigInt?
   createdAt    DateTime       @default(now())
   updatedAt    DateTime       @updatedAt
 

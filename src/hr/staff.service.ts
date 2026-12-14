@@ -3,6 +3,15 @@ import { randomUUID } from 'node:crypto';
 import { mkdir, unlink, writeFile } from 'node:fs/promises';
 import { join } from 'node:path';
 import { z } from 'zod';
+import {
+  type ActorAccess,
+  deptScope,
+  forbid,
+  hideEmployeeSalary,
+  requireAdmin,
+  requireCan,
+  requireInScope,
+} from '../common/access.js';
 import { Prisma } from '../generated/prisma/client.js';
 import { PrismaService } from '../prisma/prisma.service.js';
 import type {
@@ -19,6 +28,10 @@ import type {
 } from './hr.schemas.js';
 
 export const empBrief = { select: { id: true, fullName: true } } as const;
+// Boshqa yozuv ichidagi to'liq xodim — maoshsiz (maosh faqat xodim endpointlarida, ruxsat bilan)
+export const empNoSalary = { omit: { salary: true } } as const;
+// Rol almashtirgich uchun (autentifikatsiyagacha): actorsiz, maoshsiz, doirasiz
+const EMP_BRIEF_ROW = { id: true, fullName: true, email: true, departmentId: true, positionId: true, roleId: true, status: true, photoUrl: true } as const;
 
 // ---------- Xodim rasmi ----------
 // Fayllar backend/uploads/employees ichida, main.ts ularni /uploads/... manzilida beradi
@@ -53,18 +66,21 @@ export class StaffService {
     });
   }
 
-  async createDepartment(dto: z.infer<typeof departmentSchema>) {
+  async createDepartment(dto: z.infer<typeof departmentSchema>, a: ActorAccess) {
+    requireAdmin(a);
     if (dto.headId) await this.checkHead(dto.headId);
     return this.prisma.department.create({ data: dto, include: { head: empBrief } });
   }
 
-  async updateDepartment(id: string, dto: z.infer<typeof updateDepartmentSchema>) {
+  async updateDepartment(id: string, dto: z.infer<typeof updateDepartmentSchema>, a: ActorAccess) {
+    requireAdmin(a);
     if (dto.headId) await this.checkHead(dto.headId, id);
     return this.prisma.department.update({ where: { id }, data: dto, include: { head: empBrief } });
   }
 
   // Bog'langan yozuvlari bor bo'lim o'chirilmaydi — faolsizlantiriladi
-  async removeDepartment(id: string) {
+  async removeDepartment(id: string, a: ActorAccess) {
+    requireAdmin(a);
     const d = await this.prisma.department.findUnique({ where: { id }, include: { _count: { select: { employees: true, positions: true, vacancies: true } } } });
     if (!d) throw new NotFoundException("Bo'lim topilmadi");
     const { employees, positions, vacancies } = d._count;
@@ -85,13 +101,15 @@ export class StaffService {
     });
   }
 
-  async createPosition(dto: z.infer<typeof positionSchema>) {
+  async createPosition(dto: z.infer<typeof positionSchema>, a: ActorAccess) {
+    requireAdmin(a);
     await this.checkDepartment(dto.departmentId, true);
     await this.checkPositionName(dto.name, dto.departmentId);
     return this.prisma.position.create({ data: dto, include: { department: { select: { id: true, name: true } } } });
   }
 
-  async updatePosition(id: string, dto: z.infer<typeof updatePositionSchema>) {
+  async updatePosition(id: string, dto: z.infer<typeof updatePositionSchema>, a: ActorAccess) {
+    requireAdmin(a);
     if (dto.name || dto.departmentId) {
       const cur = await this.prisma.position.findUnique({ where: { id } });
       if (!cur) throw new NotFoundException('Lavozim topilmadi');
@@ -105,7 +123,8 @@ export class StaffService {
     return this.prisma.position.update({ where: { id }, data: dto, include: { department: { select: { id: true, name: true } } } });
   }
 
-  async removePosition(id: string) {
+  async removePosition(id: string, a: ActorAccess) {
+    requireAdmin(a);
     const p = await this.prisma.position.findUnique({ where: { id }, include: { _count: { select: { employees: true, vacancies: true } } } });
     if (!p) throw new NotFoundException('Lavozim topilmadi');
     if (p._count.employees || p._count.vacancies) {
@@ -137,10 +156,15 @@ export class StaffService {
   }
 
   // ---------- Xodimlar ----------
-  employees(q: z.infer<typeof employeeListQuery>) {
-    return this.prisma.employee.findMany({
+  employeesBrief() {
+    return this.prisma.employee.findMany({ select: EMP_BRIEF_ROW, orderBy: { fullName: 'asc' } });
+  }
+
+  // Bo'lim doirasidagi actor faqat o'z bo'limini ko'radi (so'ralgan departmentId e'tiborsiz)
+  async employees(q: z.infer<typeof employeeListQuery>, a: ActorAccess) {
+    const rows = await this.prisma.employee.findMany({
       where: {
-        departmentId: q.departmentId,
+        departmentId: deptScope(a) ?? q.departmentId,
         roleId: q.roleId,
         status: q.status,
         OR: q.q ? [{ fullName: { contains: q.q, mode: 'insensitive' } }, { email: { contains: q.q, mode: 'insensitive' } }] : undefined,
@@ -153,9 +177,10 @@ export class StaffService {
       },
       orderBy: { fullName: 'asc' },
     });
+    return rows.map((e) => hideEmployeeSalary(a, e));
   }
 
-  async employee(id: string) {
+  async employee(id: string, a: ActorAccess) {
     const e = await this.prisma.employee.findUnique({
       where: { id },
       include: {
@@ -173,21 +198,42 @@ export class StaffService {
       },
     });
     if (!e) throw new NotFoundException('Xodim topilmadi');
+    requireInScope(a, e.departmentId);
+    return hideEmployeeSalary(a, e);
+  }
+
+  // Xodimni boshqarish: addEmployee + doira. Rolni faqat to'liq admin beradi (aks holda HR o'ziga admin rolini bera olardi)
+  private async manageable(id: string, a: ActorAccess) {
+    requireCan(a, 'addEmployee');
+    const e = await this.prisma.employee.findUnique({ where: { id } });
+    if (!e) throw new NotFoundException('Xodim topilmadi');
+    requireInScope(a, e.departmentId);
     return e;
   }
 
-  async createEmployee(dto: CreateEmployee) {
+  async createEmployee(dto: CreateEmployee, a: ActorAccess) {
+    requireCan(a, 'addEmployee');
+    requireInScope(a, dto.departmentId);
+    if (dto.roleId) requireAdmin(a);
     await this.checkPlacement({ departmentId: dto.departmentId, positionId: dto.positionId, roleId: dto.roleId, managerId: dto.managerId });
-    const { salary, orderNumber, ...data } = dto;
-    return this.prisma.employee.create({
-      data: { ...data, salary, salaryHistory: { create: { date: dto.hiredAt, amount: salary, reason: 'hire', orderNumber } } },
+    const { salary: rawSalary, orderNumber, ...data } = dto;
+    // Maosh faqat 'edit' ruxsati bilan yoziladi; bo'lmasa xodim maoshsiz yaratiladi, keyin maosh o'zgarishi bilan kiritiladi
+    const salary = a.salary === 'edit' ? rawSalary : undefined;
+    const e = await this.prisma.employee.create({
+      data: {
+        ...data,
+        salary: salary ?? null,
+        salaryHistory: salary === undefined ? undefined : { create: { date: dto.hiredAt, amount: salary, reason: 'hire', orderNumber } },
+      },
       include: { department: { select: { id: true, name: true } }, position: { select: { id: true, name: true } }, role: { select: { id: true, name: true } } },
     });
+    return hideEmployeeSalary(a, e);
   }
 
-  async updateEmployee(id: string, dto: UpdateEmployee) {
-    const cur = await this.prisma.employee.findUnique({ where: { id } });
-    if (!cur) throw new NotFoundException('Xodim topilmadi');
+  async updateEmployee(id: string, dto: UpdateEmployee, a: ActorAccess) {
+    const cur = await this.manageable(id, a);
+    if (dto.departmentId) requireInScope(a, dto.departmentId);
+    if (dto.roleId !== undefined && dto.roleId !== cur.roleId) requireAdmin(a);
     if (dto.managerId === id) throw new BadRequestException("Xodim o'ziga o'zi rahbar bo'la olmaydi");
     // Faqat o'zgarayotgan qiymatlar tekshiriladi (eski faolsiz bo'limdagi xodimni tahrirlash mumkin)
     await this.checkPlacement({
@@ -197,16 +243,27 @@ export class StaffService {
       managerId: dto.managerId !== undefined && dto.managerId !== cur.managerId ? dto.managerId : undefined,
       checkActive: { department: dto.departmentId !== undefined && dto.departmentId !== cur.departmentId, position: dto.positionId !== undefined && dto.positionId !== cur.positionId },
     });
-    return this.prisma.employee.update({
+    const e = await this.prisma.employee.update({
       where: { id },
       data: dto,
       include: { department: { select: { id: true, name: true } }, position: { select: { id: true, name: true } }, role: { select: { id: true, name: true } } },
     });
+    return hideEmployeeSalary(a, e);
   }
 
-  async removeEmployee(id: string) {
-    const e = await this.prisma.employee.findUnique({ where: { id } });
-    if (!e) throw new NotFoundException('Xodim topilmadi');
+  // Faqat xato kiritilgan yozuv o'chiriladi: hodisasi, buyrug'i yoki davomati bor xodim — ishdan bo'shatiladi (Q12)
+  async removeEmployee(id: string, a: ActorAccess) {
+    const e = await this.manageable(id, a);
+    const [events, orders, attendance] = await Promise.all([
+      this.prisma.event.count({ where: { employeeId: id } }),
+      this.prisma.order.count({ where: { employeeId: id } }),
+      this.prisma.attendance.count({ where: { employeeId: id } }),
+    ]);
+    if (events || orders || attendance) {
+      throw new ConflictException(
+        `${e.fullName}da ${events} hodisa, ${orders} buyruq, ${attendance} kunlik davomat bor — o'chirish o'rniga ishdan bo'shating`,
+      );
+    }
     try {
       await this.prisma.employee.delete({ where: { id } });
     } catch (err) {
@@ -222,9 +279,8 @@ export class StaffService {
   }
 
   // Rasmni almashtirish (file) yoki olib tashlash (null); eski fayl o'chiriladi
-  async setPhoto(id: string, file: UploadedImage | null) {
-    const e = await this.prisma.employee.findUnique({ where: { id }, select: { photoUrl: true } });
-    if (!e) throw new NotFoundException('Xodim topilmadi');
+  async setPhoto(id: string, file: UploadedImage | null, a: ActorAccess) {
+    const e = await this.manageable(id, a);
     let photoUrl: string | null = null;
     if (file) {
       const name = `${randomUUID()}${PHOTO_TYPES[file.mimetype]}`;
@@ -263,7 +319,11 @@ export class StaffService {
   }
 
   // Maosh o'zgarishi — tarixga yoziladi
-  changeSalary(id: string, dto: z.infer<typeof salaryChangeSchema>) {
+  async changeSalary(id: string, dto: z.infer<typeof salaryChangeSchema>, a: ActorAccess) {
+    if (a.salary !== 'edit') forbid();
+    const cur = await this.prisma.employee.findUnique({ where: { id }, select: { departmentId: true } });
+    if (!cur) throw new NotFoundException('Xodim topilmadi');
+    requireInScope(a, cur.departmentId);
     return this.prisma.employee.update({
       where: { id },
       data: {
@@ -275,10 +335,10 @@ export class StaffService {
     });
   }
 
-  async dismiss(id: string, dto: z.infer<typeof dismissSchema>) {
-    const e = await this.prisma.employee.findUniqueOrThrow({ where: { id } });
+  async dismiss(id: string, dto: z.infer<typeof dismissSchema>, a: ActorAccess) {
+    const e = await this.manageable(id, a);
     if (e.status === 'dismissed') throw new BadRequestException('Xodim allaqachon ishdan ketgan');
-    return this.prisma.employee.update({
+    const saved = await this.prisma.employee.update({
       where: { id },
       data: {
         status: 'dismissed',
@@ -301,5 +361,6 @@ export class StaffService {
         },
       },
     });
+    return hideEmployeeSalary(a, saved);
   }
 }

@@ -1,5 +1,19 @@
 import type { PrismaService } from '../prisma/prisma.service.js';
-import { type ActorAccess, canEditSalesDict, hideSalary, loadActor, stripSalaryInput } from './access.js';
+import { canMoveTimesheet } from '../hr/workforce.service.js';
+import {
+  type ActorAccess,
+  BOOTSTRAP_ACTOR,
+  canEditSalesDict,
+  canValue,
+  deptScope,
+  hideEmployeeSalary,
+  hideSalary,
+  isBootstrap,
+  loadActor,
+  requireInScope,
+  SetupActorPipe,
+  stripSalaryInput,
+} from './access.js';
 
 const actor = (over: Partial<ActorAccess> & { can?: ActorAccess['can'] } = {}): ActorAccess => ({
   id: 'me',
@@ -64,5 +78,68 @@ describe('canEditSalesDict (frontend dict: all)', () => {
     expect((await loadActor(prismaWith('active', { ...role, isActive: false }), 'me')).sales).toBeNull();
     expect((await loadActor(prismaWith('dismissed', role), 'me')).sales).toBeNull();
     expect((await loadActor(prismaWith('active', { ...role, sales: 'boss' }), 'me')).sales).toBeNull();
+  });
+});
+
+describe('xodim maoshi', () => {
+  const e = { id: 'e1', salary: 5n, salaryHistory: [{ amount: 5n }] };
+
+  it("salary ruxsati bo'lmasa salary va salaryHistory olib tashlanadi", () => {
+    expect(hideEmployeeSalary(actor(), e)).toEqual({ id: 'e1' });
+    expect(hideEmployeeSalary(actor({ salary: 'view' }), e)).toEqual(e);
+  });
+});
+
+describe("bo'lim doirasi", () => {
+  it("scope 'dept' — faqat o'z bo'limi", () => {
+    expect(deptScope(actor({ scope: 'dept' }))).toBe('d1');
+    expect(deptScope(actor())).toBeUndefined();
+    expect(() => requireInScope(actor({ scope: 'dept' }), 'd2')).toThrow("ruxsat yo'q");
+    expect(() => requireInScope(actor({ scope: 'dept' }), 'd1')).not.toThrow();
+    expect(() => requireInScope(actor(), 'd2')).not.toThrow();
+  });
+
+  it('canValue — qiymatlardan biri', () => {
+    expect(canValue(actor({ can: { candidate: 'full' } }), 'candidate', ['full'])).toBe(true);
+    expect(canValue(actor({ can: { candidate: 'propose' } }), 'candidate', ['full'])).toBe(false);
+  });
+});
+
+describe("boshlang'ich sozlash", () => {
+  const adminRole = { isActive: true, pages: ['admin'], can: { admin: 'all' } };
+  const prismaWith = (holders: unknown[], row: unknown = null) =>
+    ({ employee: { findMany: vi.fn().mockResolvedValue(holders), findUnique: vi.fn().mockResolvedValue(row) } }) as unknown as PrismaService;
+
+  it("to'liq admin rolli faol xodim bo'lmasa — sozlash rejimi", async () => {
+    expect(await isBootstrap(prismaWith([]))).toBe(true);
+    expect(await isBootstrap(prismaWith([{ role: { ...adminRole, can: { admin: 'templates' } } }]))).toBe(true);
+    expect(await isBootstrap(prismaWith([{ role: adminRole }]))).toBe(false);
+  });
+
+  it('sarlavhasiz: sozlash rejimida — BOOTSTRAP_ACTOR, aks holda 400', async () => {
+    expect(await new SetupActorPipe(prismaWith([])).transform(null)).toBe(BOOTSTRAP_ACTOR);
+    await expect(new SetupActorPipe(prismaWith([{ role: adminRole }])).transform(null)).rejects.toThrow('x-user-id');
+  });
+
+  it("sarlavha bo'lsa — sozlash rejimida ham haqiqiy actor", async () => {
+    const row = { id: '00000000-0000-4000-8000-000000000001', departmentId: 'd1', status: 'active', role: null };
+    const a = await new SetupActorPipe(prismaWith([], row)).transform(row.id);
+    expect(a.bootstrap).toBeUndefined();
+    expect(a.can.admin).toBeUndefined();
+  });
+});
+
+describe("tabel o'tishlari", () => {
+  const as = (timesheet: string) => ({ can: { timesheet } });
+
+  it('har bir o‘tish o‘z ruxsati bilan, all — hammasi', () => {
+    expect(canMoveTimesheet(as('prepare'), 'draft', 'closed')).toBe(true);
+    expect(canMoveTimesheet(as('approve'), 'draft', 'closed')).toBe(false);
+    expect(canMoveTimesheet(as('approve'), 'closed', 'sent')).toBe(true);
+    expect(canMoveTimesheet(as('accept'), 'sent', 'confirmed')).toBe(true);
+    expect(canMoveTimesheet(as('prepare'), 'sent', 'returned')).toBe(false);
+    expect(canMoveTimesheet(as('prepare'), 'returned', 'draft')).toBe(true);
+    expect(canMoveTimesheet(as('all'), 'sent', 'returned')).toBe(true);
+    expect(canMoveTimesheet(as('all'), 'confirmed', 'draft')).toBe(false);
   });
 });

@@ -38,7 +38,7 @@ const employeeBase = z.object({
 export const createEmployeeSchema = employeeBase.extend({
   status: employeeStatus.default('probation'),
   leaveBalance: z.number().int().min(0).default(21),
-  salary: zMoney,
+  salary: zMoney.optional(), // faqat salary: 'edit' bilan yoziladi
   orderNumber: z.string().optional(),
 });
 export type CreateEmployee = z.infer<typeof createEmployeeSchema>;

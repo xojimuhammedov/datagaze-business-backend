@@ -7,5 +7,7 @@ export default defineConfig({
     root: './',
     include: ['**/*.e2e-spec.ts'],
     globalSetup: ['./test/db-up.global-setup.ts'],
+    // Fayllar rollarni vaqtincha o'zgartiradi (boshlang'ich sozlash rejimi butun bazaga bog'liq) — ketma-ket
+    fileParallelism: false,
   },
 });
