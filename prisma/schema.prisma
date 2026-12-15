@@ -536,7 +536,6 @@ model Attendance {
   earlyMinutes Int      @default(0)
   absent       Boolean  @default(false)
   // Hodisa kodi (T, S, D, K, O) saqlanmaydi: GET /hr/attendance uni hodisalardan hisoblaydi
-  flag         String?
 
   @@unique([employeeId, date])
 }

@@ -151,4 +151,20 @@ describe('Rekrutment (e2e)', () => {
     await http().post('/api/hr/inbox/m2/ignore').set(as('aziz')).expect(201);
     expect((await prisma.inboundMessage.findUniqueOrThrow({ where: { id: 'm2' } })).status).toBe('ignored');
   });
+
+  it("GET /interviews: kun suhbatlari — nomzod va vakansiya bilan; boshqa bo'lim boshlig'iga ko'rinmaydi", async () => {
+    const appId = await newApplication('day');
+    await toOffer(appId); // suhbat ertaga 10:00 UTC (Toshkent 15:00)
+    const list = async (who: string, date: string) => {
+      const r = await http().get(`/api/hr/interviews?date=${date}`).set(as(who)).expect(200);
+      return (r.body as { candidate: { fullName: string }; vacancy: { title: string }; participants: { id: string }[] }[]).filter((i) => i.candidate.fullName === 'E2E Nomzod day');
+    };
+    const rows = await list('aziz', day(1));
+    expect(rows).toHaveLength(1);
+    expect(rows[0]).toMatchObject({ format: 'Ofis', vacancy: { title: 'E2E dasturchi' }, participants: [{ id: emp('dilshod') }] });
+    expect(await list('aziz', day(2))).toHaveLength(0);
+    expect(await list('dilshod', day(1))).toHaveLength(1);
+    expect(await list('sardor', day(1))).toHaveLength(0); // Dasturlash bo'limi
+    await http().get('/api/hr/interviews').set(as('aziz')).expect(400);
+  });
 });

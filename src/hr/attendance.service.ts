@@ -105,7 +105,6 @@ export class AttendanceService {
               absent: r?.absent ?? false,
               eventType: ev?.type ?? null,
               code: ev ? (code.get(ev.type) ?? null) : null,
-              flag: r?.flag ?? null,
             };
           }),
         };

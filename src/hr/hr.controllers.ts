@@ -228,6 +228,12 @@ export class RecruitingController {
     return this.rec.createInterview(id, body, a);
   }
 
+  // Bugungi ishlar: kun bo'yicha suhbatlar (bo'lim doirasi bilan)
+  @Get('interviews')
+  interviews(@Query({ schema: H.interviewListQuery }) q: I<typeof H.interviewListQuery>, @Actor(ActorAccessPipe) a: ActorAccess) {
+    return this.rec.interviews(q.date, a);
+  }
+
   @Patch('interviews/:id')
   updateInterview(@Param('id', { schema: idParam }) id: string, @Body({ schema: H.updateInterviewSchema }) body: I<typeof H.updateInterviewSchema>, @Actor(ActorAccessPipe) a: ActorAccess) {
     requireCandidateEditor(a);

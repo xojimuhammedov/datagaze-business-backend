@@ -140,6 +140,8 @@ export const hireSchema = z
     email: z.email(),
   })
   .refine((v) => !v.probationEnd || v.probationEnd >= v.startDate, { message: 'Sinov muddati boshlash sanasidan keyin tugashi kerak', path: ['probationEnd'] });
+// Kun — Toshkent vaqti bo'yicha (YYYY-MM-DD)
+export const interviewListQuery = z.object({ date: zDate });
 export const createInterviewSchema = z.object({ at: zDateTime, format: zText, participantIds: z.array(zEmpId).min(1) });
 export const updateInterviewSchema = z.object({ at: zDateTime, result: z.string(), rating: z.number().int().min(1).max(5) }).partial();
 

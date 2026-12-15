@@ -1,12 +1,12 @@
-// Frontend mock ma'lumotlarini (../datagaze-business/src/shared/mock/*.ts) bazaga yuklaydi — yagona manba.
+// Demo ma'lumotlarni bazaga yuklaydi: HR — ./seed-data/hr.ts; rollar va Sales — frontend mock'lari (../datagaze-business/src/shared/mock/{roles,sales}.ts).
 // Ishga tushirish: npm run db:seed  (har safar bazani tozalab, qaytadan to'ldiradi)
 import 'dotenv/config';
 import { randomUUID } from 'node:crypto';
 import { PrismaPg } from '@prisma/adapter-pg';
 import { PrismaClient } from '../src/generated/prisma/client.js';
+import type { ChecklistKind, ChecklistStatus, TimesheetStatus } from '../src/generated/prisma/enums.js';
+import * as H from './seed-data/hr.js';
 // @ts-ignore — frontend loyihasi (alias: prisma/tsconfig.seed.json)
-import * as H from '@/shared/mock/hr';
-// @ts-ignore
 import * as S from '@/shared/mock/sales';
 // @ts-ignore
 import * as R from '@/shared/mock/roles';
@@ -26,7 +26,7 @@ const ts = (s: string) => new Date(`${s.replace(' ', 'T')}:00+05:00`);
 const big = (n?: number | null) => (n == null ? null : BigInt(n));
 
 // Xodim ID'lari UUID: mock ID (e1, e7…) → har seed'da yangi tasodifiy UUID.
-// Frontend mock sahifalari bilan bog'lash email orqali (datagaze-business: pages/hr/employees/helpers/normEmployee.ts, legacyId).
+// Frontenddagi Sales mock'lari xodimlarga email orqali bog'lanadi (datagaze-business: pages/sales/helpers/salesStaff.ts).
 const EMP = new Map<string, string>((H.employees as any[]).map((e) => [e.id, randomUUID()]));
 function eid(mockId: string): string;
 function eid(mockId: string | null | undefined): string | null;
@@ -74,7 +74,7 @@ async function seedHr() {
   await prisma.employee.createMany({
     data: H.employees.map((e: any) => ({
       id: eid(e.id),
-      roleId: R.EMPLOYEE_ROLES[e.id] ?? null,
+      roleId: H.employeeRoles[e.id] ?? null,
       fullName: e.fullName,
       departmentId: e.departmentId,
       positionId: e.positionId,
@@ -226,8 +226,8 @@ async function seedHr() {
       data: {
         id: c.id,
         employeeId: eid(c.employeeId),
-        kind: c.kind,
-        status: c.status,
+        kind: c.kind as ChecklistKind,
+        status: c.status as ChecklistStatus,
         lastDay: day(c.lastDay),
         reason: c.reason ?? null,
         items: {
@@ -246,16 +246,14 @@ async function seedHr() {
   // Davomat: noyabr oyi (dam olish kunlarisiz)
   const attendance = H.employees.flatMap((e: any) =>
     (H.attendanceFor(e.id) as any[])
-      .filter((d) => !d.weekend)
       .map((d) => ({
         employeeId: eid(e.id),
         date: day(d.date)!,
-        checkIn: d.in ?? null,
-        checkOut: d.out ?? null,
-        // Kechikish va erta ketish ish vaqtidan (mock'dagi `late` emas)
-        ...timing(d.in ?? null, d.out ?? null, dayKind(d.date, DEFAULT_WORK_TIME, new Set()), DEFAULT_WORK_TIME),
-        absent: !!d.absent,
-        flag: d.flag ?? null,
+        checkIn: d.in,
+        checkOut: d.out,
+        // Kechikish va erta ketish ish vaqtidan
+        ...timing(d.in, d.out, dayKind(d.date, DEFAULT_WORK_TIME, new Set()), DEFAULT_WORK_TIME),
+        absent: d.absent,
       })),
   );
   await prisma.attendance.createMany({ data: attendance });
@@ -266,7 +264,7 @@ async function seedHr() {
   await generateSignals(prisma, today(), novDays);
   for (const m of H.timesheetMonths) {
     const rows = m.month === '2026-11' ? await timesheetRows(prisma, m.month, today()) : [];
-    await prisma.timesheet.create({ data: { month: m.month, status: m.status, rows: { create: rows } } });
+    await prisma.timesheet.create({ data: { month: m.month, status: m.status as TimesheetStatus, rows: { create: rows } } });
   }
 
   // The TS frontend mocks no longer carry an AI log; seed it only if they do.

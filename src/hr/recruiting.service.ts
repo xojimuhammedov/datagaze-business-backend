@@ -1,7 +1,7 @@
 import { BadRequestException, ConflictException, Injectable, NotFoundException } from '@nestjs/common';
 import { z } from 'zod';
 import { type ActorAccess, canValue, forbid, hideSalary, requireCan, stripSalaryInput } from '../common/access.js';
-import { addDays, today } from '../common/dates.js';
+import { addDays, dayRange, today } from '../common/dates.js';
 import { claimed } from '../common/transition.js';
 import type { ApplicationStatus } from '../generated/prisma/enums.js';
 import { PrismaService } from '../prisma/prisma.service.js';
@@ -270,6 +270,25 @@ export class RecruitingService {
         include: { participants: empBrief },
       });
     });
+  }
+
+  // Kunning suhbatlari, vaqti bo'yicha: nomzod (aloqa ma'lumotlarisiz) va vakansiya nomi bilan
+  async interviews(date: Date, a: ActorAccess) {
+    const [from, to] = dayRange(date);
+    const rows = await this.prisma.interview.findMany({
+      where: { at: { gte: from, lt: to }, application: this.appScope(a) },
+      select: {
+        id: true,
+        at: true,
+        format: true,
+        result: true,
+        rating: true,
+        participants: empBrief,
+        application: { select: { candidate: { select: { id: true, fullName: true } }, vacancy: { select: { id: true, title: true } } } },
+      },
+      orderBy: { at: 'asc' },
+    });
+    return rows.map(({ application, ...i }) => ({ ...i, ...application }));
   }
 
   updateInterview(id: string, dto: z.infer<typeof updateInterviewSchema>) {
