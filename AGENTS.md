@@ -13,7 +13,7 @@ When a task says how to test, follow it. When it says nothing, cover the behavio
 - Frontend: `../datagaze-business` (Vite + TS, `@/` = `src/`). HR pages read everything from this API. The seed's HR data lives here, in `prisma/seed-data/hr.ts`; roles and Sales data still come from the frontend's `src/shared/mock/{roles,sales}.ts`, so mock IDs (`dl8`, `k1`) are primary keys.
 - Database: PostgreSQL 17 in Docker (OrbStack), host port **5433**. Prisma **7.10.1** (pinned; `prisma@latest` is an 8.x RC) with `@prisma/adapter-pg`; client generated to `src/generated/prisma`. Before migrations, seeding or e2e runs, read `docs/agents/database.md`.
 - Validation: Zod schemas with `StandardSchemaValidationPipe` (`@Body({ schema })`). Money is `BigInt`, serialised to JSON numbers in `main.ts`.
-- Actor for audited actions comes from the `x-user-id` header until authentication is added.
+- Every endpoint needs a login (`src/auth/`, global `AuthGuard`); mark exceptions with `@Public()`. The guard sets the actor from the bearer token and `@Actor()` reads it. The `x-user-id` header works only with `AUTH_DEV_HEADER=true` outside production; e2e tests turn it on, `test/auth.e2e-spec.ts` turns it off. See `docs/adr/0003-sessiya-tokeni-va-admin-bergan-parol.md`.
 - Roles: `Role` model + `Employee.roleId`; permission catalog in `src/admin/permissions.ts` mirrors the frontend's `src/shared/mock/roles.ts`. Employee IDs are UUIDs (random per seed); the frontend's Sales mocks still use `e1`… and match employees by email (`src/pages/sales/helpers/salesStaff.ts`).
 - Sales stage rules live in `src/sales/deals.service.ts` and mirror `checkTransition` in the frontend's `src/pages/sales/deals/helpers/deal.helpers.ts`.
 

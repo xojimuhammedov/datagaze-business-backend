@@ -10,7 +10,7 @@ import { RolesService } from './roles.service.js';
 
 @ApiTags('Admin · Rollar')
 @Controller('admin')
-// Rollarni o'qish ochiq (rol almashtirgich); yozish — to'liq admin yoki boshlang'ich sozlash
+// Rollarni o'qish — har qanday kirgan xodim; yozish — to'liq admin yoki boshlang'ich sozlash
 export class AdminController {
   constructor(private readonly roles: RolesService) {}
 

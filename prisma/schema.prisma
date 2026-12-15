@@ -49,6 +49,29 @@ model Position {
   isActive     Boolean    @default(true)
 }
 
+// Login paroli — Employee'dan alohida: xodim javoblariga xesh hech qachon tushmaydi. Yozuv yo'q — parol berilmagan, kira olmaydi
+model Credential {
+  employeeId     String    @id @db.Uuid
+  employee       Employee  @relation(fields: [employeeId], references: [id], onDelete: Cascade)
+  passwordHash   String // scrypt$N$r$p$tuz$xesh (src/auth/password.ts)
+  mustChange     Boolean   @default(true) // admin bergan vaqtinchalik parol
+  failedAttempts Int       @default(0)
+  lockedUntil    DateTime?
+  updatedAt      DateTime  @updatedAt
+}
+
+model Session {
+  id         String   @id @default(cuid())
+  tokenHash  String   @unique // sha256; tokenning o'zi faqat mijozda
+  employeeId String   @db.Uuid
+  employee   Employee @relation(fields: [employeeId], references: [id], onDelete: Cascade)
+  createdAt  DateTime @default(now())
+  expiresAt  DateTime
+
+  @@index([employeeId])
+  @@index([expiresAt])
+}
+
 // Rol: sahifalar va amallar ruxsati (frontend ../datagaze-business/src/shared/mock/roles.ts katalogi)
 model Role {
   id          String     @id @default(cuid())
@@ -110,6 +133,8 @@ model Employee {
   checklists         Checklist[]
   timesheetRows      TimesheetRow[]
   attendance         Attendance[]
+  credential         Credential?
+  sessions           Session[]
   // Sales
   deals              Deal[]              @relation("DealOwner")
   stageChanges       DealStageHistory[]

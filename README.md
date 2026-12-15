@@ -9,7 +9,7 @@ cd backend
 npm install            # .npmrc: legacy-peer-deps=true
 npm run db:up          # Postgres container (OrbStack) — localhost:5433
 npm run db:deploy      # migratsiyalarni qo'llash
-npm run db:seed        # frontend mock ma'lumotlarini yuklash (../datagaze-business/src/shared/mock/*.ts)
+npm run db:seed        # demo ma'lumot (BAZANI TOZALAYDI): HR — prisma/seed-data, rollar va Sales — ../datagaze-business/src/shared/mock
 npm run start:dev      # API: http://localhost:4000/api · Swagger: http://localhost:4000/docs
 ```
 
@@ -26,6 +26,7 @@ npm run start:dev      # API: http://localhost:4000/api · Swagger: http://local
 | `db:studio` | Prisma Studio — ma'lumotlarni brauzerda ko'rish |
 | `db:psql` | Bazaga psql (`npm run db:psql -- -c 'select 1'`) |
 | `db:migration:new` | Schema farqidan so'rovsiz migratsiya yaratish (`npm run db:migration:new -- <nom>`) |
+| `admin:create` | Birinchi admin yoki uni tiklash: `npm run admin:create -- email ["Familiya Ism"]` — to'liq admin rol va vaqtinchalik parol beradi |
 | `check` | tsc + lint + unit testlar (CI ham shuni ishlatadi) |
 | `test:e2e` | API testlari (seed qilingan bazaga qarshi, ma'lumotni o'zgartirmaydi) |
 
@@ -35,16 +36,24 @@ npm run start:dev      # API: http://localhost:4000/api · Swagger: http://local
 prisma/
   schema.prisma        # 40+ model: HR (xodim, vakansiya, hodisa, buyruq, tabel...) va Sales (bitim, pilot, tender, shartnoma, to'lov...)
   migrations/
-  seed.ts              # ../datagaze-business/src/shared/mock/{hr,sales,roles}.ts dan yuklaydi — ID'lar mock bilan bir xil (e7, dl8, k1)
+  seed.ts              # HR: seed-data/hr.ts; rollar va Sales: ../datagaze-business/src/shared/mock/{roles,sales}.ts — ID'lar mock bilan bir xil (dl8, k1)
 src/
+  auth/                # /api/auth — login, sessiya, parol; global AuthGuard
   admin/               # /api/admin — rollar va ruxsatlar katalogi (permissions.ts = ../datagaze-business/src/shared/mock/roles.ts nusxasi)
-  common/              # zod yordamchilari, sana, x-user-id, Prisma xato filtri
+  common/              # zod yordamchilari, sana, actor va ruxsatlar, Prisma xato filtri
   prisma/              # PrismaService (adapter-pg)
   hr/                  # /api/hr/...
   sales/               # /api/sales/...
 ```
 
 ## Asosiy endpointlar
+
+**Auth** — `/api/auth`
+- `POST login` (`email`, `password`) → `{ token, expiresAt }`; keyingi so'rovlar `Authorization: Bearer <token>` bilan. Sessiya 12 soat, 5 ta xato urinishdan keyin hisob 15 daqiqa qulflanadi
+- `GET me`, `POST logout`, `POST password` (`current`, `next`)
+- `POST employees/:id/password` — vaqtinchalik parol berish / tiklash (`admin: 'all'`); xodim birinchi kirishda almashtiradi
+- Ochiq endpointlar: `/health`, `/api`, `auth/config`, `auth/login`. Qolgan hammasi login talab qiladi
+- `AUTH_DEV_HEADER=true` — faqat lokal dev: parolsiz, `x-user-id` sarlavhasi bilan. `NODE_ENV=production` da ishlamaydi
 
 **Admin** — `/api/admin`
 - `GET permissions` — rol muharriri uchun katalog: HR sahifalari, amallar va ularning ruxsat etilgan qiymatlari, Sales darajalari
@@ -66,6 +75,6 @@ src/
 - `attendance?month=YYYY-MM`, `timesheets/:month` (+`status`), `signals`, `checklists`, `checklist-items/:id`
 - `dashboard`, `approvals`, `dictionaries`, `ai-log`
 
-Amallar (yaratish, bosqich, tasdiq) uchun `x-user-id` sarlavhasi — bajaruvchi xodim ID (masalan `e7`). Autentifikatsiya qo'shilguncha shu ishlatiladi; ruxsatlar matritsasi (roles.js) hali backendda tekshirilmaydi.
+Amal bajaruvchi (actor) — tizimga kirgan xodim. HR va Admin ruxsatlari serverda tekshiriladi; Sales bitim endpointlarida rol ruxsatlari hali tekshirilmaydi (faqat login).
 
 Pul summalari so'mda (`BigInt`), JSON'da oddiy son. Sanalar `YYYY-MM-DD`, vaqt `YYYY-MM-DDTHH:mm` (offset bo'lmasa Toshkent vaqti).

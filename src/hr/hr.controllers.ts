@@ -68,7 +68,7 @@ export class StaffController {
     return this.staff.removePosition(id, a);
   }
 
-  // Rol almashtirgich uchun (autentifikatsiyagacha): actorsiz, maoshsiz. :id dan oldin turishi shart
+  // Tanlov ro'yxatlari (suhbat ishtirokchilari) va dev rol almashtirgichi uchun: doirasiz, maoshsiz. :id dan oldin turishi shart
   @Get('employees/brief')
   employeesBrief() {
     return this.staff.employeesBrief();

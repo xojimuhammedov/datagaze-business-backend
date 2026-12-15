@@ -1,11 +1,13 @@
 import { BadRequestException, createParamDecorator, ExecutionContext } from '@nestjs/common';
 
-// Amalni bajaruvchi xodim ID'si. Autentifikatsiya qo'shilguncha `x-user-id` sarlavhasidan olinadi
-// (frontenddagi rol almashtirgich — roles.js dagi userId).
+// Amalni bajaruvchi xodim ID'sini AuthGuard qo'yadi: sessiya tokenidan (faqat dev rejimida `x-user-id` sarlavhasidan)
+export interface RequestWithActor {
+  headers: Record<string, string | string[] | undefined> & { authorization?: string };
+  actorId?: string | null;
+}
+
 export const Actor = createParamDecorator((_data: unknown, ctx: ExecutionContext): string | null => {
-  const req = ctx.switchToHttp().getRequest<{ headers: Record<string, string | string[] | undefined> }>();
-  const v = req.headers['x-user-id'];
-  return typeof v === 'string' && v.trim() ? v.trim() : null;
+  return ctx.switchToHttp().getRequest<RequestWithActor>().actorId ?? null;
 });
 
 const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;

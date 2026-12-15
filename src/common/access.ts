@@ -76,7 +76,7 @@ export const BOOTSTRAP_ACTOR: ActorAccess = {
   sales: null,
 };
 
-// `@Actor(ActorAccessPipe) a: ActorAccess` — x-user-id majburiy, xodim va rol ruxsatlari yuklanadi
+// `@Actor(ActorAccessPipe) a: ActorAccess` — actor majburiy (AuthGuard qo'yadi), xodim va rol ruxsatlari yuklanadi
 @Injectable()
 export class ActorAccessPipe implements PipeTransform<string | null, Promise<ActorAccess>> {
   constructor(private readonly prisma: PrismaService) {}
@@ -86,7 +86,8 @@ export class ActorAccessPipe implements PipeTransform<string | null, Promise<Act
   }
 }
 
-// Sozlash endpointlari (rollar, bo'limlar, lavozimlar, xodimlar): x-user-id bo'lsa — odatdagidek;
+// Sozlash endpointlari (rollar, bo'limlar, lavozimlar, xodimlar): actor bo'lsa — odatdagidek. Actorsiz so'rov faqat dev rejimida
+// (AUTH_DEV_HEADER) shu yergacha keladi; serverda birinchi admin `npm run admin:create` bilan yaratiladi.
 // bo'lmasa va tizim hali sozlanmagan bo'lsa — BOOTSTRAP_ACTOR, aks holda 400
 @Injectable()
 export class SetupActorPipe implements PipeTransform<string | null, Promise<ActorAccess>> {

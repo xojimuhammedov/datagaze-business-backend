@@ -10,6 +10,7 @@ import * as H from './seed-data/hr.js';
 import * as S from '@/shared/mock/sales';
 // @ts-ignore
 import * as R from '@/shared/mock/roles';
+import { hashPassword } from '../src/auth/password.js';
 import { today } from '../src/common/dates.js';
 import { DEFAULT_WORK_TIME, dayKind, timing } from '../src/hr/attendance.js';
 import { EVENT_FLOW } from '../src/hr/event-types.js';
@@ -472,9 +473,19 @@ async function seedSales() {
   });
 }
 
+// Login sinovi uchun: SEED_PASSWORD berilsa, rolli xodimlar shu parol bilan kiradi. Standart parol yo'q
+async function seedPasswords(password: string | undefined) {
+  if (!password) return;
+  const employees = await prisma.employee.findMany({ where: { roleId: { not: null } }, select: { id: true } });
+  for (const { id } of employees) {
+    await prisma.credential.create({ data: { employeeId: id, passwordHash: await hashPassword(password), mustChange: false } });
+  }
+}
+
 async function main() {
   await truncateAll();
   await seedHr();
+  await seedPasswords(process.env.SEED_PASSWORD);
   await seedSales();
   const [emp, deals, acts, att] = await Promise.all([
     prisma.employee.count(),

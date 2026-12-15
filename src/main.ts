@@ -32,8 +32,10 @@ async function bootstrap() {
 
   const config = new DocumentBuilder()
     .setTitle('Datagaze CRM API')
-    .setDescription('HR va Sales modullari. Amallar uchun `x-user-id` sarlavhasi — bajaruvchi xodimning UUID raqami.')
+    .setDescription('HR va Sales modullari. `POST /api/auth/login` tokeni bilan: `Authorization: Bearer …`. `x-user-id` — faqat dev (AUTH_DEV_HEADER=true).')
     .setVersion('0.1.0')
+    .addBearerAuth()
+    .addSecurityRequirements('bearer')
     .addGlobalParameters({ in: 'header', name: 'x-user-id', required: false, schema: { type: 'string', format: 'uuid' } })
     .build();
   SwaggerModule.setup('docs', app, () => SwaggerModule.createDocument(app, config));
