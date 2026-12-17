@@ -68,7 +68,11 @@ export const dealListQuery = z.object({
   status: z.enum(['open', 'won', 'lost', 'churned']).optional(),
   orgId: zId.optional(),
   productId: zId.optional(),
-  q: z.string().optional(),
+  // FR-10: manba (tashkilotniki), xarid yo'li, harakatsizlar (R-05); q — tashkilot nomi, STIR, mahsulot
+  sourceId: zId.optional(),
+  purchaseMethod: z.enum(['direct', 'tender']).optional(),
+  stalled: z.stringbool().optional(),
+  q: z.string().trim().optional(),
 });
 export type DealListQuery = z.infer<typeof dealListQuery>;
 

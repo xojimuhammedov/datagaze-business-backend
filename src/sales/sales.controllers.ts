@@ -109,6 +109,12 @@ export class DealsController {
     return { ...d, activities: can.seeActivity ? d.activities : [], ...dealActions(a, d) };
   }
 
+  // FR-13 Lenta: faoliyatlar (ko'ra oladiganga), bosqich o'zgarishlari, mas'ul o'tkazishlar
+  @Get(':id/timeline')
+  timeline(@Param('id', { schema: idParam }) id: string, @A() a: ActorAccess) {
+    return this.deals.timeline(id, salesCan(a).seeActivity);
+  }
+
   @Post()
   async create(@Body({ schema: S.createDealSchema }) body: S.CreateDeal, @A() a: ActorAccess) {
     const ownerId = dealOwnerFor(a, body.ownerId);
@@ -119,7 +125,7 @@ export class DealsController {
   @Patch(':id')
   async update(@Param('id', { schema: idParam }) id: string, @Body({ schema: S.updateDealSchema }) body: S.UpdateDeal, @A() a: ActorAccess) {
     requireDealEditor(a, await this.scope.deal(id));
-    return this.deals.update(id, body);
+    return this.deals.update(id, body, a.id);
   }
 
   @Post(':id/stage')

@@ -3,17 +3,12 @@ import { z } from 'zod';
 import { Prisma } from '../generated/prisma/client.js';
 import { PrismaService } from '../prisma/prisma.service.js';
 import { diffFields } from './audit.js';
+import { PAID_PAYMENTS, revenueOf, sum } from './deal-metrics.js';
 import { audit, dealCard } from './deals.service.js';
 import type { CreateContact, CreateOrg, orgListQuery, UpdateContact, UpdateOrg } from './sales.schemas.js';
 
 type ListQuery = z.infer<typeof orgListQuery>;
 
-// Tushum — faqat Finance tasdiqlagan to'lovlar (FR-26)
-const PAID_PAYMENTS = { contracts: { select: { payments: { where: { status: 'paid' }, select: { paidAmount: true } } } } } as const;
-
-type WithPayments = { contracts: { payments: { paidAmount: bigint | null }[] }[] };
-const revenueOf = (d: WithPayments) => d.contracts.reduce((s, c) => s + c.payments.reduce((t, p) => t + (p.paidAmount ?? 0n), 0n), 0n);
-const sum = (xs: bigint[]) => xs.reduce((s, x) => s + x, 0n);
 
 const ORG_LABELS = {
   name: 'Nomi',

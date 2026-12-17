@@ -1,8 +1,10 @@
-import { BadRequestException, Injectable, NotFoundException } from '@nestjs/common';
-import { addDays, today } from '../common/dates.js';
+import { BadRequestException, ConflictException, Injectable, NotFoundException } from '@nestjs/common';
+import { addDays, today, ymd } from '../common/dates.js';
 import type { Prisma } from '../generated/prisma/client.js';
 import type { DealStage } from '../generated/prisma/enums.js';
 import { PrismaService } from '../prisma/prisma.service.js';
+import { diffFields } from './audit.js';
+import { isStalled, PAID_PAYMENTS, revenueOf, sum } from './deal-metrics.js';
 import {
   ACTIVITY_LABEL,
   ADVANCE_DAYS,
@@ -37,6 +39,30 @@ export const dealCard = {
   owner: { select: { id: true, fullName: true } },
 } satisfies Prisma.DealInclude;
 
+// Tushum va xarajat hisoblash uchun (javobda revenue, cost, net bo'lib qaytadi)
+const METRICS = { ...PAID_PAYMENTS, expenses: { select: { amount: true } } } as const;
+
+type MetricRow = {
+  status: string;
+  stageChangedAt: Date;
+  contracts: { payments: { paidAmount: bigint | null }[] }[];
+  expenses: { amount: bigint }[];
+  activities: { at: Date }[]; // eng so'nggisi birinchi
+};
+
+// FR-12 sof natija, R-05 qotib qolgan, oxirgi faoliyat — ro'yxat va kartochkada bir xil
+function withMetrics<T extends MetricRow>(d: T, day: Date) {
+  const revenue = revenueOf(d);
+  const cost = sum(d.expenses.map((x) => x.amount));
+  const lastActivityAt = d.activities[0]?.at ?? null;
+  return { revenue, cost, net: revenue - cost, lastActivityAt, isStalled: isStalled({ status: d.status, stageChangedAt: d.stageChangedAt, lastActivityAt }, day) };
+}
+
+const person = { select: { id: true, fullName: true } } as const;
+
+const DEAL_LABELS = { productId: 'Mahsulot', expectedAmount: 'Kutilgan summa', purchaseMethod: "Xarid yo'li" } as const;
+const PURCHASE_LABEL: Record<string, string> = { direct: "To'g'ridan-to'g'ri", tender: 'Tender' };
+
 // Audit yozuvi (byId null — tizim)
 export function audit(tx: Tx, byId: string | null, entity: string, ref: string, action: string, dealId?: string | null) {
   return tx.auditLog.create({ data: { byId, entity, ref, action, dealId: dealId ?? null } });
@@ -46,22 +72,29 @@ export function audit(tx: Tx, byId: string | null, entity: string, ref: string, 
 export class DealsService {
   constructor(private readonly prisma: PrismaService) {}
 
-  list(q: DealListQuery) {
-    return this.prisma.deal.findMany({
+  async list(q: DealListQuery) {
+    const text = q.q ? { contains: q.q, mode: 'insensitive' as const } : undefined;
+    const rows = await this.prisma.deal.findMany({
       where: {
         ownerId: q.ownerId,
         stage: q.stage,
         status: q.status,
         orgId: q.orgId,
         productId: q.productId,
-        organization: q.q ? { name: { contains: q.q, mode: 'insensitive' } } : undefined,
+        purchaseMethod: q.purchaseMethod,
+        organization: q.sourceId ? { sourceId: q.sourceId } : undefined,
+        OR: text ? [{ organization: { name: text } }, { organization: { inn: { contains: q.q } } }, { product: { name: text } }] : undefined,
       },
       include: {
         ...dealCard,
+        ...METRICS,
         activities: { orderBy: { at: 'desc' }, take: 1, select: { type: true, at: true, nextStep: true, nextStepDate: true } },
       },
       orderBy: { stageChangedAt: 'desc' },
     });
+    const day = today();
+    const out = rows.map(({ contracts, expenses, ...d }) => ({ ...d, ...withMetrics({ ...d, contracts, expenses }, day) }));
+    return q.stalled === undefined ? out : out.filter((d) => d.isStalled === q.stalled);
   }
 
   async get(id: string) {
@@ -83,7 +116,45 @@ export class DealsService {
       },
     });
     if (!deal) throw new NotFoundException('Bitim topilmadi');
-    return deal;
+    // Kirish shartlari oynasi uchun: Aloqa bosqichiga qo'ng'iroq/xat bormi (FR-09)
+    const hasCallOrLetter = deal.activities.some((a) => a.type === 'call' || a.type === 'letter');
+    return { ...deal, ...withMetrics(deal, today()), hasCallOrLetter };
+  }
+
+  // FR-13 Lenta: faoliyatlar, bosqich o'zgarishlari va mas'ul o'tkazishlar — yangisi birinchi.
+  // Bosqich va o'tkazish sanasi kun bo'yicha: bir kunda — faoliyatlar yuqorida, bosqichlar yaratilish tartibida (id)
+  async timeline(id: string, withActivities: boolean) {
+    const deal = await this.prisma.deal.findUnique({
+      where: { id },
+      select: {
+        history: { include: { by: person } },
+        transfers: { include: { from: person, to: person, by: person } },
+      },
+    });
+    if (!deal) throw new NotFoundException('Bitim topilmadi');
+    const activities = withActivities
+      ? await this.prisma.activity.findMany({ where: { dealId: id }, include: { contact: { select: { id: true, fullName: true } }, by: person } })
+      : [];
+    const tashkent = (d: Date) => new Intl.DateTimeFormat('en-CA', { timeZone: 'Asia/Tashkent' }).format(d);
+    const items = [
+      ...activities.map((a) => ({ kind: 'activity' as const, key: `${tashkent(a.at)}|1|${a.at.toISOString()}`, ...a })),
+      ...deal.history.map((h) => ({ kind: 'stage' as const, key: `${ymd(h.at)}|0|${h.id}`, ...h })),
+      ...deal.transfers.map((t) => ({ kind: 'transfer' as const, key: `${ymd(t.at)}|0|${t.id}`, ...t })),
+    ];
+    return items.sort((a, b) => b.key.localeCompare(a.key)).map(({ key: _key, ...it }) => it);
+  }
+
+  // FR-11: bir tashkilot va mahsulotga bir vaqtda bitta ochiq bitim. Tranzaksiya ichida, qulf bilan (parallel so'rovlar)
+  private async assertNoOpenTwin(tx: Tx, orgId: string, productId: string, exceptId?: string) {
+    await tx.$queryRaw`SELECT 1 FROM pg_advisory_xact_lock(hashtext(${`deal:${orgId}:${productId}`}))`;
+    const twin = await tx.deal.findFirst({ where: { orgId, productId, status: 'open', ...(exceptId ? { id: { not: exceptId } } : {}) }, select: { id: true, stage: true } });
+    if (twin) {
+      throw new ConflictException({
+        statusCode: 409,
+        message: `Bu tashkilot va mahsulot bo'yicha ochiq bitim bor («${STAGE_LABEL[twin.stage]}» bosqichida) — ikkinchisini ochib bo'lmaydi`,
+        existing: twin,
+      });
+    }
   }
 
   async create(dto: CreateDeal, actor: string) {
@@ -94,6 +165,7 @@ export class DealsService {
     if (!product?.isActive) throw new BadRequestException('Mahsulot topilmadi yoki faol emas');
 
     return this.prisma.$transaction(async (tx) => {
+      await this.assertNoOpenTwin(tx, dto.orgId, dto.productId);
       const d = today();
       const deal = await tx.deal.create({
         data: {
@@ -115,8 +187,23 @@ export class DealsService {
     });
   }
 
-  update(id: string, dto: UpdateDeal) {
-    return this.prisma.deal.update({ where: { id }, data: dto, include: dealCard });
+  // Q13: o'zgargan maydonlar auditga "eski → yangi"; mahsulot almashsa FR-11 qayta tekshiriladi
+  async update(id: string, dto: UpdateDeal, actor: string) {
+    const before = await this.prisma.deal.findUnique({ where: { id } });
+    if (!before) throw new NotFoundException('Bitim topilmadi');
+    const productIds = [before.productId, dto.productId].filter((x): x is string => !!x);
+    const names = new Map((await this.prisma.product.findMany({ where: { id: { in: productIds } }, select: { id: true, name: true } })).map((p) => [p.id, p.name]));
+    const changes = diffFields(before, dto, DEAL_LABELS, {
+      productId: (v) => names.get(String(v)) ?? String(v),
+      expectedAmount: (v) => (v == null ? '—' : som(BigInt(String(v)))),
+      purchaseMethod: (v) => (v ? (PURCHASE_LABEL[String(v)] ?? String(v)) : '—'),
+    });
+    return this.prisma.$transaction(async (tx) => {
+      if (dto.productId && dto.productId !== before.productId && before.status === 'open') await this.assertNoOpenTwin(tx, before.orgId, dto.productId, id);
+      const deal = await tx.deal.update({ where: { id }, data: dto, include: dealCard });
+      if (changes.length) await audit(tx, actor, 'deal', id, `Bitim o'zgartirildi — ${changes.join('; ')}`, id);
+      return deal;
+    });
   }
 
   // ---------- Bosqich o'zgartirish (frontend checkTransition + StageDialog bilan bir xil qoidalar) ----------
@@ -143,6 +230,7 @@ export class DealsService {
       if (from === 'lost') {
         // Qayta ochish — faqat Aloqa bosqichiga
         if (to !== 'contact') fail('Rad etilgan bitim faqat «Qayta ochish» orqali Aloqa bosqichiga qaytadi');
+        await this.assertNoOpenTwin(tx, deal.orgId, deal.productId, id);
         Object.assign(patch, { status: 'open', lostFrom: null, lostReasonId: null, lostComment: null, recontactDate: null });
       } else if (to === 'lost') {
         if (AUTO_STAGES.includes(from)) fail("Faol mijozni «Rad etildi»ga o'tkazib bo'lmaydi");
