@@ -5,6 +5,7 @@ import { forbid } from '../common/access.js';
 // Frontend nusxasi: ../datagaze-business/src/shared/mock/roles.ts (SALES_LEVELS) — o'zgartirsangiz ikkalasini ham yangilang.
 export interface SalesCan {
   org: boolean; // tashkilot va kontakt: yaratish, tahrirlash
+  deleteOrg: boolean; // bitimsiz tashkilotni o'chirish (spec Q12)
   deal: boolean | 'own'; // bitim: yaratish, tahrirlash, bosqich, pilot, tender, shartnoma
   activity: boolean; // faoliyat yozish (o'z bitimida — deal bilan birga)
   seeActivity: boolean;
@@ -16,10 +17,10 @@ export interface SalesCan {
 }
 
 export const SALES_CAN: Record<SalesLevel, SalesCan> = {
-  rep: { org: true, deal: 'own', activity: true, seeActivity: true, comment: false, transfer: false, payment: 'mark', reports: 'own', dict: null },
-  manager: { org: false, deal: false, activity: false, seeActivity: true, comment: true, transfer: true, payment: null, reports: 'all', dict: null },
-  finance: { org: false, deal: false, activity: false, seeActivity: false, comment: false, transfer: false, payment: 'confirm', reports: 'finance', dict: 'expense' },
-  admin: { org: true, deal: true, activity: true, seeActivity: true, comment: true, transfer: true, payment: 'all', reports: 'all', dict: 'all' },
+  rep: { org: true, deleteOrg: false, deal: 'own', activity: true, seeActivity: true, comment: false, transfer: false, payment: 'mark', reports: 'own', dict: null },
+  manager: { org: false, deleteOrg: false, deal: false, activity: false, seeActivity: true, comment: true, transfer: true, payment: null, reports: 'all', dict: null },
+  finance: { org: false, deleteOrg: false, deal: false, activity: false, seeActivity: false, comment: false, transfer: false, payment: 'confirm', reports: 'finance', dict: 'expense' },
+  admin: { org: true, deleteOrg: true, deal: true, activity: true, seeActivity: true, comment: true, transfer: true, payment: 'all', reports: 'all', dict: 'all' },
 };
 
 // Sales darajasi yo'q rol — Sales'ning hech bir endpointi ochilmaydi
@@ -60,7 +61,7 @@ export function requireActivityWriter(a: ActorAccess, d: DealOwner, type: string
   if (!(x.canAddActivity || (type === 'note' && x.canComment))) forbid();
 }
 
-export function requireSalesFlag(a: ActorAccess, key: 'org' | 'transfer' | 'seeActivity') {
+export function requireSalesFlag(a: ActorAccess, key: 'org' | 'deleteOrg' | 'transfer' | 'seeActivity') {
   if (!salesCan(a)[key]) forbid();
 }
 

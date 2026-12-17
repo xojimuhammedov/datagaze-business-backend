@@ -295,9 +295,9 @@ async function seedSales() {
   await prisma.tenderStage.createMany({ data: S.tenderStages });
 
   await prisma.organization.createMany({
-    data: S.organizations.map((o: any) => ({ ...o, website: o.website || null, createdAt: day(o.createdAt)! })),
+    data: S.organizations.map((o: any) => ({ ...o, inn: o.inn || null, industry: o.industry || null, region: o.region || null, address: o.address || null, phone: o.phone || null, email: o.email || null, website: o.website || null, note: o.note || null, createdAt: day(o.createdAt)! })),
   });
-  await prisma.contact.createMany({ data: S.contacts });
+  await prisma.contact.createMany({ data: S.contacts.map((c: any) => ({ ...c, position: c.position || null, phone: c.phone || null, email: c.email || null })) });
 
   await prisma.deal.createMany({
     data: S.deals.map((d: any) => ({

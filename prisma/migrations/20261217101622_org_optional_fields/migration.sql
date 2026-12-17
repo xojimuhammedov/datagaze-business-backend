@@ -1,0 +1,4 @@
+-- AlterTable
+ALTER TABLE "Organization" ALTER COLUMN "inn" DROP NOT NULL,
+ALTER COLUMN "industry" DROP NOT NULL,
+ALTER COLUMN "region" DROP NOT NULL;

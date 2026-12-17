@@ -5,37 +5,60 @@ const activityType = z.enum(['call', 'letter', 'meeting', 'note']);
 const stage = z.enum(['lead', 'contact', 'presentation', 'pilot', 'purchase', 'tender', 'contract', 'active', 'renewal', 'lost']);
 
 // ---------- Tashkilot / kontakt ----------
+// Ixtiyoriy matn: bo'sh qator ('') — maydon tozalanadi (null), berilmagan — o'zgarmaydi
+const optText = (max = 500) => z.string().trim().max(max).transform((v) => v || null).nullable().optional();
+const optInn = z
+  .string()
+  .trim()
+  .refine((v) => v === '' || /^\d{9}$/.test(v), "STIR 9 xonali raqam bo'lishi kerak")
+  .transform((v) => v || null)
+  .nullable()
+  .optional();
+const optEmail = z
+  .string()
+  .trim()
+  .refine((v) => v === '' || z.email().safeParse(v).success, "Email noto'g'ri")
+  .transform((v) => v || null)
+  .nullable()
+  .optional();
+
+// FR-05: majburiy — nom va lid manbasi; STIR takrorlansa 409 (mavjud tashkilot nomi bilan)
 export const createOrgSchema = z.object({
-  name: zText,
-  inn: z.string().regex(/^\d{9}$/, 'INN 9 xonali raqam'),
-  industry: zText,
-  region: zText,
-  address: z.string().optional(),
-  phone: z.string().optional(),
-  email: z.email().optional(),
-  website: z.string().optional(),
-  sourceId: zId.optional(),
-  note: z.string().optional(),
+  name: zText.max(200),
+  sourceId: zId,
+  inn: optInn,
+  industry: optText(100),
+  region: optText(100),
+  address: optText(),
+  phone: optText(50),
+  email: optEmail,
+  website: optText(200),
+  note: optText(2000),
 });
 export const updateOrgSchema = createOrgSchema.partial();
 export type CreateOrg = z.infer<typeof createOrgSchema>;
 export type UpdateOrg = z.infer<typeof updateOrgSchema>;
 
-export const createContactSchema = z.object({
-  fullName: zText,
-  position: z.string().optional(),
-  phone: z.string().optional(),
-  email: z.email().optional(),
-  isDecisionMaker: z.boolean().default(false),
+const contactBase = z.object({
+  fullName: zText.max(200),
+  position: optText(200),
+  phone: optText(50),
+  email: optEmail,
+  isDecisionMaker: z.boolean(),
 });
-export const updateContactSchema = createContactSchema.partial();
+export const createContactSchema = contactBase.extend({ isDecisionMaker: z.boolean().default(false) });
+export const updateContactSchema = contactBase.partial();
 export type CreateContact = z.infer<typeof createContactSchema>;
 export type UpdateContact = z.infer<typeof updateContactSchema>;
 
+// FR-04: qidiruv — nom, STIR, telefon (tashkilot va kontakt; faqat raqamlar bo'yicha), filtrlar — manba, hudud, soha, bitim holati
+export const ORG_DEAL_STATUSES = ['open', 'won', 'lost', 'none'] as const;
 export const orgListQuery = z.object({
-  q: z.string().optional(),
+  q: z.string().trim().optional(),
+  sourceId: zId.optional(),
   industry: z.string().optional(),
   region: z.string().optional(),
+  dealStatus: z.enum(ORG_DEAL_STATUSES).optional(),
 });
 
 // ---------- Bitim ----------

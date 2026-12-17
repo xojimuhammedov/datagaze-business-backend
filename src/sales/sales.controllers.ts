@@ -30,9 +30,9 @@ export class OrganizationsController {
 
   @Get('organizations/:id')
   async get(@Param('id', { schema: idParam }) id: string, @A() a: ActorAccess) {
-    salesCan(a);
-    const org = await this.orgs.get(id);
-    return { ...org, canEdit: salesCan(a).org, deals: org.deals.map((d) => ({ ...d, ...dealActions(a, d) })) };
+    const can = salesCan(a);
+    const org = await this.orgs.get(id, can.seeActivity);
+    return { ...org, canEdit: can.org, canDelete: can.deleteOrg && !org.deals.length, deals: org.deals.map((d) => ({ ...d, ...dealActions(a, d) })) };
   }
 
   @Post('organizations')
@@ -44,25 +44,32 @@ export class OrganizationsController {
   @Patch('organizations/:id')
   update(@Param('id', { schema: idParam }) id: string, @Body({ schema: S.updateOrgSchema }) body: S.UpdateOrg, @A() a: ActorAccess) {
     requireSalesFlag(a, 'org');
-    return this.orgs.update(id, body);
+    return this.orgs.update(id, body, a.id);
+  }
+
+  // Spec Q12: faqat Sales admin, faqat bitimsiz tashkilot (aks holda 409)
+  @Delete('organizations/:id')
+  remove(@Param('id', { schema: idParam }) id: string, @A() a: ActorAccess) {
+    requireSalesFlag(a, 'deleteOrg');
+    return this.orgs.remove(id, a.id);
   }
 
   @Post('organizations/:id/contacts')
   addContact(@Param('id', { schema: idParam }) id: string, @Body({ schema: S.createContactSchema }) body: S.CreateContact, @A() a: ActorAccess) {
     requireSalesFlag(a, 'org');
-    return this.orgs.addContact(id, body);
+    return this.orgs.addContact(id, body, a.id);
   }
 
   @Patch('contacts/:id')
   updateContact(@Param('id', { schema: idParam }) id: string, @Body({ schema: S.updateContactSchema }) body: S.UpdateContact, @A() a: ActorAccess) {
     requireSalesFlag(a, 'org');
-    return this.orgs.updateContact(id, body);
+    return this.orgs.updateContact(id, body, a.id);
   }
 
   @Delete('contacts/:id')
   removeContact(@Param('id', { schema: idParam }) id: string, @A() a: ActorAccess) {
     requireSalesFlag(a, 'org');
-    return this.orgs.removeContact(id);
+    return this.orgs.removeContact(id, a.id);
   }
 }
 

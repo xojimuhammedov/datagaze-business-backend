@@ -696,9 +696,10 @@ model TenderStage {
 model Organization {
   id        String      @id @default(cuid())
   name      String
-  inn       String      @unique
-  industry  String
-  region    String
+  // FR-05: majburiy faqat nom va lid manbasi; STIR bo'lsa — unikal (NULL lar takrorlanishi mumkin)
+  inn       String?     @unique
+  industry  String?
+  region    String?
   address   String?
   phone     String?
   email     String?
