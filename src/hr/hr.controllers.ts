@@ -1,4 +1,4 @@
-import { BadRequestException, Body, Controller, Delete, Get, HttpCode, Param, Patch, Post, Put, Query, UploadedFile, UseInterceptors } from '@nestjs/common';
+import { BadRequestException, Body, Controller, Delete, Get, HttpCode, Param, Patch, Post, Put, Query, UploadedFile, UseGuards, UseInterceptors } from '@nestjs/common';
 import { FileInterceptor } from '@nestjs/platform-express';
 import { ApiTags } from '@nestjs/swagger';
 import { z } from 'zod';
@@ -7,6 +7,7 @@ import { Actor } from '../common/actor.js';
 import { empIdParam, idParam } from '../common/zod.js';
 import type { EventType } from '../generated/prisma/enums.js';
 import { eventFileUpload, EventsService, type UploadedDoc } from './events.service.js';
+import { HrAccessGuard, HrOpen, HrOpenForSales, HrSelfService } from './hr-access.guard.js';
 import * as H from './hr.schemas.js';
 import { AttendanceService } from './attendance.service.js';
 import { RecruitingService } from './recruiting.service.js';
@@ -22,13 +23,16 @@ const requireCandidateEditor = (a: ActorAccess) => requireValue(a, 'candidate', 
 // ---------- Tuzilma va xodimlar ----------
 @ApiTags('HR · Xodimlar')
 @Controller('hr')
+@UseGuards(HrAccessGuard)
 export class StaffController {
   constructor(
     private readonly staff: StaffService,
     private readonly ev: EventsService,
   ) {}
 
+  // Sarlavhadagi bo'lim nomi (layout) — har qanday rolga
   @Get('departments')
+  @HrOpen()
   departments(@Query({ schema: H.departmentListQuery }) q: I<typeof H.departmentListQuery>) {
     return this.staff.departments(q.active);
   }
@@ -70,11 +74,14 @@ export class StaffController {
 
   // Tanlov ro'yxatlari (suhbat ishtirokchilari) va dev rol almashtirgichi uchun: doirasiz, maoshsiz. :id dan oldin turishi shart
   @Get('employees/brief')
+  @HrOpen()
   employeesBrief() {
     return this.staff.employeesBrief();
   }
 
+  // Sales admin "Foydalanuvchilar" tabi ham ishlatadi
   @Get('employees')
+  @HrOpenForSales('admin')
   employees(@Query({ schema: H.employeeListQuery }) q: I<typeof H.employeeListQuery>, @Actor(SetupActorPipe) a: ActorAccess) {
     return this.staff.employees(q, a);
   }
@@ -138,6 +145,7 @@ export class StaffController {
 // ---------- Rekrutment ----------
 @ApiTags('HR · Rekrutment')
 @Controller('hr')
+@UseGuards(HrAccessGuard)
 export class RecruitingController {
   constructor(private readonly rec: RecruitingService) {}
 
@@ -260,30 +268,36 @@ export class RecruitingController {
 // ---------- Hodisalar, buyruqlar, hisobotlar ----------
 @ApiTags('HR · Hodisalar va buyruqlar')
 @Controller('hr')
+@UseGuards(HrAccessGuard)
 export class EventsController {
   constructor(private readonly ev: EventsService) {}
 
   @Get('events')
+  @HrSelfService()
   events(@Query({ schema: H.eventListQuery }) q: I<typeof H.eventListQuery>, @Actor(ActorAccessPipe) a: ActorAccess) {
     return this.ev.events(q, a);
   }
 
   @Get('events/:id')
+  @HrSelfService()
   event(@Param('id', { schema: idParam }) id: string, @Actor(ActorAccessPipe) a: ActorAccess) {
     return this.ev.event(id, a);
   }
 
   @Post('events')
+  @HrSelfService()
   createEvent(@Body({ schema: H.createEventSchema }) body: H.CreateEvent, @Actor(ActorAccessPipe) a: ActorAccess) {
     return this.ev.createEvent(body, a);
   }
 
   @Patch('events/:id')
+  @HrSelfService()
   updateEvent(@Param('id', { schema: idParam }) id: string, @Body({ schema: H.updateEventSchema }) body: H.UpdateEvent, @Actor(ActorAccessPipe) a: ActorAccess) {
     return this.ev.updateEvent(id, body, a);
   }
 
   @Post('events/:id/submit')
+  @HrSelfService()
   @HttpCode(200)
   submit(@Param('id', { schema: idParam }) id: string, @Actor(ActorAccessPipe) a: ActorAccess) {
     return this.ev.submit(id, a);
@@ -300,12 +314,14 @@ export class EventsController {
   }
 
   @Post('events/:id/cancel')
+  @HrSelfService()
   cancel(@Param('id', { schema: idParam }) id: string, @Actor(ActorAccessPipe) a: ActorAccess) {
     return this.ev.cancel(id, a);
   }
 
   // Fayl: multipart/form-data, maydon "file" (PDF, JPG, PNG; 10 MB gacha)
   @Post('events/:id/files')
+  @HrSelfService()
   @UseInterceptors(FileInterceptor('file', eventFileUpload))
   uploadEventFile(@Param('id', { schema: idParam }) id: string, @UploadedFile() file: UploadedDoc | undefined, @Actor(ActorAccessPipe) a: ActorAccess) {
     if (!file) throw new BadRequestException('Fayl yuborilmadi (maydon: file)');
@@ -313,6 +329,7 @@ export class EventsController {
   }
 
   @Delete('events/:id/files/:fileId')
+  @HrSelfService()
   removeEventFile(@Param('id', { schema: idParam }) id: string, @Param('fileId', { schema: idParam }) fileId: string, @Actor(ActorAccessPipe) a: ActorAccess) {
     return this.ev.removeFile(id, fileId, a);
   }
@@ -353,17 +370,20 @@ export class EventsController {
   }
 
   @Get('reports')
+  @HrSelfService()
   reports(@Query({ schema: H.reportListQuery }) q: I<typeof H.reportListQuery>, @Actor(ActorAccessPipe) a: ActorAccess) {
     return this.ev.reports(q, a);
   }
 
   @Post('reports/:id/submit')
+  @HrSelfService()
   submitReport(@Param('id', { schema: idParam }) id: string, @Body({ schema: H.submitReportSchema }) body: I<typeof H.submitReportSchema>, @Actor(ActorAccessPipe) a: ActorAccess) {
     return this.ev.submitReport(id, body, a);
   }
 
   // Hisobot fayli: multipart/form-data, maydon "file" (PDF, JPG, PNG; 10 MB gacha) — topshirilguncha
   @Post('reports/:id/files')
+  @HrSelfService()
   @UseInterceptors(FileInterceptor('file', eventFileUpload))
   uploadReportFile(@Param('id', { schema: idParam }) id: string, @UploadedFile() file: UploadedDoc | undefined, @Actor(ActorAccessPipe) a: ActorAccess) {
     if (!file) throw new BadRequestException('Fayl yuborilmadi (maydon: file)');
@@ -371,6 +391,7 @@ export class EventsController {
   }
 
   @Delete('reports/:id/files/:fileId')
+  @HrSelfService()
   removeReportFile(@Param('id', { schema: idParam }) id: string, @Param('fileId', { schema: idParam }) fileId: string, @Actor(ActorAccessPipe) a: ActorAccess) {
     return this.ev.removeReportFile(id, fileId, a);
   }
@@ -389,6 +410,7 @@ export class EventsController {
 // ---------- Davomat, tabel, signallar, cheklistlar, dashboard ----------
 @ApiTags('HR · Davomat va nazorat')
 @Controller('hr')
+@UseGuards(HrAccessGuard)
 export class WorkforceController {
   constructor(private readonly wf: WorkforceService) {}
 
@@ -397,7 +419,9 @@ export class WorkforceController {
     return this.wf.dashboard(a);
   }
 
+  // Layout (sarlavhadagi tasdiqlar soni) har qanday rol uchun so'raydi; tasdiqlovchi bo'lmasa — bo'sh ro'yxat
   @Get('approvals')
+  @HrOpen()
   approvals(@Actor(ActorAccessPipe) a: ActorAccess) {
     return this.wf.approvals(a);
   }
@@ -472,6 +496,7 @@ export class WorkforceController {
 // ---------- Spravochniklar: rad sabablari, hodisa turlari ----------
 @ApiTags('HR · Spravochniklar')
 @Controller('hr')
+@UseGuards(HrAccessGuard)
 export class HrSettingsController {
   constructor(private readonly settings: HrSettingsService) {}
 
@@ -521,6 +546,7 @@ export class HrSettingsController {
 // ---------- Davomat, ish vaqti, bayram kunlari (Q5, Q13, Q14, Q26) ----------
 @ApiTags('HR · Davomat')
 @Controller('hr')
+@UseGuards(HrAccessGuard)
 export class AttendanceController {
   constructor(private readonly att: AttendanceService) {}
 
@@ -535,7 +561,9 @@ export class AttendanceController {
     return this.att.save(body, a);
   }
 
+  // Ish vaqti va bayramlar — shaxsiy ma'lumot emas, hodisa sanalari uchun har qanday rolga
   @Get('settings/work-time')
+  @HrOpen()
   workTime() {
     return this.att.workTime();
   }
@@ -546,7 +574,9 @@ export class AttendanceController {
     return this.att.updateWorkTime(body);
   }
 
+  // Ish vaqti va bayramlar — shaxsiy ma'lumot emas, hodisa sanalari uchun har qanday rolga
   @Get('holidays')
+  @HrOpen()
   holidays(@Query({ schema: H.holidayListQuery }) q: I<typeof H.holidayListQuery>) {
     return this.att.holidays(q);
   }

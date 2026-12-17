@@ -229,6 +229,7 @@ export class EventsService implements OnApplicationBootstrap {
     const r = await this.prisma.report.findUnique({ where: { id }, include: { employee: { select: { departmentId: true } }, event: { select: { createdById: true } } } });
     if (!r) throw new NotFoundException('Hisobot topilmadi');
     if (r.employeeId === a.id || r.event?.createdById === a.id) return;
+    if (a.can.ownEventsOnly) forbid();
     requireInScope(a, r.employee.departmentId);
   }
 
@@ -661,7 +662,7 @@ export class EventsService implements OnApplicationBootstrap {
   // ---------- Hisobotlar ----------
   async reports(q: z.infer<typeof reportListQuery>, a: ActorAccess) {
     const rows = await this.prisma.report.findMany({
-      where: { status: q.status, employeeId: q.employeeId, ...this.scopeWhere(a) },
+      where: { status: q.status, employeeId: q.employeeId, ...this.reportScope(a) },
       include: {
         employee: { select: { id: true, fullName: true, departmentId: true } },
         event: true,
@@ -670,6 +671,11 @@ export class EventsService implements OnApplicationBootstrap {
       orderBy: { due: 'asc' },
     });
     return rows.map((r) => ({ ...r, ...reportActions(a, this.reportRow(r)) }));
+  }
+
+  // "Faqat o'z hodisalari" — o'z hisobotlari va o'zi kiritgan hodisalarnikigina (hodisalar scopeWhere bilan bir xil)
+  private reportScope(a: ActorAccess) {
+    return a.can.ownEventsOnly ? { OR: [{ employeeId: a.id }, { event: { createdById: a.id } }] } : this.scopeWhere(a);
   }
 
   private reportRow(r: { employeeId: string; status: ReportStatus; employee: { departmentId: string }; event: { createdById: string | null } | null }) {

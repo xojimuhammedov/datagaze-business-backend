@@ -5,6 +5,7 @@ import {
   BOOTSTRAP_ACTOR,
   canValue,
   deptScope,
+  hasHrPage,
   hideEmployeeSalary,
   hideSalary,
   isBootstrap,
@@ -21,6 +22,7 @@ const actor = (over: Partial<ActorAccess> & { can?: ActorAccess['can'] } = {}): 
   scope: 'all',
   salary: null,
   sales: null,
+  pages: [],
   ...over,
 });
 // Hodisa ruxsatlari testlari: src/hr/event-workflow.spec.ts
@@ -58,6 +60,27 @@ describe('loadActor', () => {
 
   it('xodim topilmasa — 403', async () => {
     await expect(loadActor(prismaWith(null), 'me')).rejects.toThrow("xodim topilmadi");
+  });
+});
+
+describe('HR sahifasi', () => {
+  it("rolda HR sahifasi bo'lmasa — HR API yopiq", () => {
+    expect(hasHrPage(actor())).toBe(false);
+    expect(hasHrPage(actor({ pages: ['events'] }))).toBe(true);
+    expect(hasHrPage(actor({ pages: ['deals'] }))).toBe(false);
+  });
+
+  it("HR sahifasiz faol rol — hodisalarda faqat o'ziniki (ownEventsOnly majburiy)", async () => {
+    const row = (pages: string[]) => ({ id: 'me', departmentId: 'd2', status: 'active', role: { isActive: true, can: { ownEventsOnly: false }, scope: 'all', salary: null, sales: 'rep', pages } });
+    const load = (pages: string[]) => loadActor(({ employee: { findUnique: vi.fn().mockResolvedValue(row(pages)) } }) as unknown as PrismaService, 'me');
+    expect((await load([])).can.ownEventsOnly).toBe(true);
+    expect((await load(['events'])).can.ownEventsOnly).toBe(false);
+  });
+
+  it("rolsiz xodim va boshlang'ich sozlash", async () => {
+    const a = await loadActor(({ employee: { findUnique: vi.fn().mockResolvedValue({ id: 'me', departmentId: 'd1', status: 'active', role: null }) } }) as unknown as PrismaService, 'me');
+    expect(hasHrPage(a)).toBe(false);
+    expect(hasHrPage(BOOTSTRAP_ACTOR)).toBe(true);
   });
 });
 

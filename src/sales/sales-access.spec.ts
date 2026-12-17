@@ -1,7 +1,7 @@
 import type { ActorAccess, SalesLevel } from '../common/access.js';
 import { canEditDeal, dealActions, dealOwnerFor, ownScope, requireActivityWriter, requireDictEditor, salesCan } from './sales-access.js';
 
-const actor = (sales: SalesLevel | null, id = 'me'): ActorAccess => ({ id, departmentId: 'd2', can: {}, scope: 'all', salary: null, sales });
+const actor = (sales: SalesLevel | null, id = 'me'): ActorAccess => ({ id, departmentId: 'd2', can: {}, scope: 'all', salary: null, sales, pages: [] });
 const mine = { ownerId: 'me' };
 const other = { ownerId: 'boshqa' };
 

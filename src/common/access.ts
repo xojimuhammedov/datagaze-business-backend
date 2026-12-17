@@ -1,5 +1,5 @@
 import { ForbiddenException, Injectable, type PipeTransform } from '@nestjs/common';
-import type { RoleCan } from '../admin/permissions.js';
+import { HR_PAGES, type RoleCan } from '../admin/permissions.js';
 import { PrismaService } from '../prisma/prisma.service.js';
 import { NOT_HIRED, NOT_WORKING } from '../hr/employee-status.js';
 import { requireActor } from './actor.js';
@@ -14,10 +14,16 @@ export interface ActorAccess {
   scope: 'all' | 'dept';
   salary: 'view' | 'edit' | null;
   sales: SalesLevel | null; // Role.sales — Sales modulidagi daraja
+  pages: string[]; // Role.pages — HR sahifalari (HrAccessGuard: kamida bittasi bo'lmasa HR API yopiq)
 }
 
 export type SalesLevel = 'rep' | 'manager' | 'finance' | 'admin';
 const SALES_LEVELS: readonly SalesLevel[] = ['rep', 'manager', 'finance', 'admin'];
+
+// HR moduliga kirish: rolda kamida bitta HR sahifasi (frontend menyusi bilan bir xil ma'no). HR sahifasiz rol (masalan,
+// faqat Sales) uchun HR API yopiq (HrAccessGuard), faqat o'z hodisalari va hisobotlari qoladi (ownEventsOnly majburiy)
+const HR_PAGE_KEYS: readonly string[] = HR_PAGES.map((p) => p.key);
+export const hasHrPage = (a: Pick<ActorAccess, 'pages'>) => a.pages.some((p) => HR_PAGE_KEYS.includes(p));
 
 export const FORBIDDEN = "Bu amal uchun ruxsat yo'q";
 export const forbid = (): never => {
@@ -25,21 +31,23 @@ export const forbid = (): never => {
 };
 
 // Rolsiz, faolsiz rolli yoki ishdan bo'shatilgan xodim — hech qanday ruxsatsiz, faqat o'z hodisalari
-export const NO_ROLE = { can: { ownEventsOnly: true } as RoleCan, scope: 'dept' as const, salary: null, sales: null };
+export const NO_ROLE = { can: { ownEventsOnly: true } as RoleCan, scope: 'dept' as const, salary: null, sales: null, pages: [] as string[] };
 
-type ActorRow = { id: string; departmentId: string; status: string; role: { isActive: boolean; can: unknown; scope: string; salary: string | null; sales: string | null } | null };
+type ActorRow = { id: string; departmentId: string; status: string; role: { isActive: boolean; can: unknown; scope: string; salary: string | null; sales: string | null; pages: string[] } | null };
 
 // Xodim + rol qatoridan ruxsatlar (loadActor va tasdiqlovchilar ro'yxati uchun bir xil qoida)
 export function actorFromRow(e: ActorRow): ActorAccess {
   const role = e.role;
   if (!role?.isActive || (NOT_WORKING as readonly string[]).includes(e.status)) return { id: e.id, departmentId: e.departmentId, ...NO_ROLE };
+  const can = (role.can ?? {}) as RoleCan;
   return {
     id: e.id,
     departmentId: e.departmentId,
-    can: (role.can ?? {}) as RoleCan,
+    can: hasHrPage(role) ? can : { ...can, ownEventsOnly: true },
     scope: role.scope === 'dept' ? 'dept' : 'all',
     salary: role.salary === 'view' || role.salary === 'edit' ? role.salary : null,
     sales: SALES_LEVELS.includes(role.sales as SalesLevel) ? (role.sales as SalesLevel) : null,
+    pages: role.pages,
   };
 }
 
@@ -74,6 +82,7 @@ export const BOOTSTRAP_ACTOR: ActorAccess = {
   scope: 'all',
   salary: 'edit',
   sales: null,
+  pages: HR_PAGES.map((p) => p.key),
 };
 
 // `@Actor(ActorAccessPipe) a: ActorAccess` — actor majburiy (AuthGuard qo'yadi), xodim va rol ruxsatlari yuklanadi

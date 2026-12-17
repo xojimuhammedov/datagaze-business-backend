@@ -34,6 +34,6 @@ Spec: `../spec.md` (Q11); `docs/adr/0003-sessiya-tokeni-va-admin-bergan-parol.md
 - **Tekshirildi:** e2e `test/files.e2e-spec.ts` (egasi va o'z bo'lim boshlig'i — 200, boshqa bo'lim boshlig'i — 403, noto'g'ri nom — 400); lokal serverda eski `/uploads/...` — 404, tokensiz — 401; brauzerda xodim rasmi va hodisa fayli token bilan ochildi.
 
 **Ochiq:**
-- Fayl ruxsati hodisa va hisobotlarning ko'rish qoidasiga tayanadi, u esa rolning HR sahifalarini tekshirmaydi. Seed'dagi "Sales xodimi" roli (`scope: 'all'`, `ownEventsOnly: false`, HR sahifalari yo'q) barcha hodisalarni — va endi ularning fayllarini — ko'radi; `GET /api/hr/events` ham 200. Tuzatish: HR endpointlari va fayllar sahifa ruxsatini ham tekshirsin.
+- ~~Fayl ruxsati HR sahifalarini tekshirmaydi~~ — **yopildi** (2026-12-17, alohida commit): `HrAccessGuard` — HR API rolda kamida bitta HR sahifasi bo'lishini talab qiladi; HR sahifasiz rol hodisa va hisobotlarda faqat o'zinikini ko'radi (`actorFromRow` → `ownEventsOnly`), shu jumladan fayllar. Ochiq qoldirilganlar: bo'limlar, `employees/brief`, tasdiqlar, ish vaqti, bayramlar; `GET /hr/employees` — Sales admin uchun ham. Test: `test/hr-page-access.e2e-spec.ts`.
 - Yangi oynada ochish brauzer panelida popup sifatida bloklandi; fayl token bilan kelishi tekshirildi, oyna ochilishi — foydalanuvchi brauzerida tekshirilmagan.
 - Rasm `blob:` manzillari sahifa yopilguncha xotirada qoladi (kesh 30 daqiqa) — xodimlar soni kichik, sezilmaydi.

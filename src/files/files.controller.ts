@@ -47,6 +47,7 @@ export class FilesController {
       if (!(await this.prisma.employee.count({ where: { photoUrl: url } }))) throw missing();
       return null;
     }
+    // Hodisa va hisobot fayllari: HR sahifasiz rolga faqat o'ziniki (actorFromRow → ownEventsOnly)
     if (kind === 'events') {
       const f = await this.prisma.eventFile.findFirst({ where: { url }, select: { eventId: true, name: true } });
       if (!f) throw missing();
