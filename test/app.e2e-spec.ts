@@ -42,7 +42,7 @@ describe('Datagaze CRM API (e2e)', () => {
   });
 
   it('GET /api/sales/deals — seed bitimlari', async () => {
-    const res = await request(app.getHttpServer()).get('/api/sales/deals').expect(200);
+    const res = await request(app.getHttpServer()).get('/api/sales/deals').set('x-user-id', emp('nilufar@datagaze.uz')).expect(200);
     expect(res.body.length).toBeGreaterThanOrEqual(26);
     expect(typeof res.body[0].expectedAmount).toBe('number');
   });
@@ -71,13 +71,13 @@ describe('Datagaze CRM API (e2e)', () => {
   });
 
   it('mavjud bo‘lmagan bitim — 404', () => {
-    return request(app.getHttpServer()).get('/api/sales/deals/nope').expect(404);
+    return request(app.getHttpServer()).get('/api/sales/deals/nope').set('x-user-id', emp('nilufar@datagaze.uz')).expect(404);
   });
   // ---------- Admin: rollar, bo'limlar, lavozimlar ----------
   it('GET /api/admin/roles — seed rollari va xodim soni', async () => {
     const res = await request(app.getHttpServer()).get('/api/admin/roles').expect(200);
     const head = res.body.find((r: { id: string }) => r.id === 'head');
-    expect(head._count.employees).toBe(4);
+    expect(head._count.employees).toBe(3); // Dilshod — "Sotuv bo'limi boshlig'i" (sales-zanjir Q5)
     expect(head.isSystem).toBe(true);
   });
 
@@ -97,8 +97,8 @@ describe('Datagaze CRM API (e2e)', () => {
   });
 
   it('PATCH xodim — yuborilmagan maydonlar default qiymatga qaytmaydi', async () => {
-    // Dilshod seed'da active, ta'til qoldig'i 12 kun
-    const res = await request(app.getHttpServer()).patch(`/api/hr/employees/${emp('dilshod@datagaze.uz')}`).send({ roleId: 'head' }).expect(200);
+    // Dilshod seed'da active, ta'til qoldig'i 12 kun; rol o'zgarmaydi (keyingi testlar Sales rahbari sifatida ishlatadi)
+    const res = await request(app.getHttpServer()).patch(`/api/hr/employees/${emp('dilshod@datagaze.uz')}`).send({ roleId: 'sales_head' }).expect(200);
     expect(res.body.status).toBe('active');
     expect(res.body.leaveBalance).toBe(12);
   });

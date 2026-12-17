@@ -3,7 +3,6 @@ import { canMoveTimesheet } from '../hr/workforce.service.js';
 import {
   type ActorAccess,
   BOOTSTRAP_ACTOR,
-  canEditSalesDict,
   canValue,
   deptScope,
   hideEmployeeSalary,
@@ -62,24 +61,6 @@ describe('loadActor', () => {
   });
 });
 
-describe('canEditSalesDict (frontend dict: all)', () => {
-  it("faqat sales='admin' yoza oladi; finance, manager, rep, rolsiz — yo'q", () => {
-    expect(canEditSalesDict(actor({ sales: 'admin' }))).toBe(true);
-    for (const sales of ['finance', 'manager', 'rep', null] as const) expect(canEditSalesDict(actor({ sales }))).toBe(false);
-    // HR admin flagi Sales spravochnikiga ruxsat bermaydi
-    expect(canEditSalesDict(actor({ can: { admin: 'all' } }))).toBe(false);
-  });
-
-  it("loadActor rolning sales darajasini o'qiydi, faolsiz rol / bo'shatilgan xodimda null", async () => {
-    const prismaWith = (status: string, role: unknown) =>
-      ({ employee: { findUnique: vi.fn().mockResolvedValue({ id: 'me', departmentId: 'd1', status, role }) } }) as unknown as PrismaService;
-    const role = { isActive: true, can: {}, scope: 'all', salary: null, sales: 'admin' };
-    expect((await loadActor(prismaWith('active', role), 'me')).sales).toBe('admin');
-    expect((await loadActor(prismaWith('active', { ...role, isActive: false }), 'me')).sales).toBeNull();
-    expect((await loadActor(prismaWith('dismissed', role), 'me')).sales).toBeNull();
-    expect((await loadActor(prismaWith('active', { ...role, sales: 'boss' }), 'me')).sales).toBeNull();
-  });
-});
 
 describe('xodim maoshi', () => {
   const e = { id: 'e1', salary: 5n, salaryHistory: [{ amount: 5n }] };

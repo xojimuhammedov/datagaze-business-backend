@@ -180,10 +180,21 @@ export const timesheetMonths = [
   { month: '2026-09', status: 'confirmed' },
 ];
 
+// Sales rahbari — faqat Sotuv bo'limi boshlig'i (sales-zanjir spec Q5): umumiy "Bo'lim boshlig'i" roli Sales'siz,
+// "Sotuv bo'limi boshlig'i" — o'sha HR ruxsatlari va Sales rahbari darajasi
+export function salesRoles<T extends { label: string; description: string; sales?: string | null }>(roles: Record<string, T>): Record<string, T> {
+  const head = roles.head;
+  return {
+    ...roles,
+    head: { ...head, sales: null },
+    sales_head: { ...head, label: "Sotuv bo'limi boshlig'i", description: "O'z bo'limi: 1-tasdiq, vakansiya so'rovi; Sales: barcha bitimlarni ko'radi, mas'ulni almashtiradi", sales: 'manager' },
+  };
+}
+
 // Xodimlarga biriktirilgan rollar. Biriktirilmaganlar — rolsiz (tizimga kirmaydi).
 export const employeeRoles: Record<string, string> = {
   e1: 'ceo',
-  e2: 'head', e3: 'head', e6: 'head', e11: 'head',
+  e2: 'sales_head', e3: 'head', e6: 'head', e11: 'head',
   e10: 'hr',
   e9: 'finance',
   e7: 'sales', e8: 'sales',

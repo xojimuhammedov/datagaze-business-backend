@@ -58,7 +58,7 @@ async function seedHr() {
 
   // Rollar xodimlardan oldin (Employee.roleId FK)
   await prisma.role.createMany({
-    data: Object.entries(R.ROLES).map(([id, r]: [string, any]) => ({
+    data: Object.entries(H.salesRoles(R.ROLES)).map(([id, r]: [string, any]) => ({
       id,
       name: r.label,
       description: r.description,

@@ -56,7 +56,7 @@ describe('Sales spravochniklari (e2e)', () => {
 
   describe('lid manbalari', () => {
     it("GET — o'ramsiz massiv, sortOrder → name tartibida", async () => {
-      const res = await http().get('/api/sales/lead-sources').expect(200);
+      const res = await http().get('/api/sales/lead-sources').set(as('nilufar')).expect(200);
       const rows = res.body as Row[];
       expect(Array.isArray(rows)).toBe(true);
       expect(rows.length).toBeGreaterThanOrEqual(6);
@@ -105,10 +105,10 @@ describe('Sales spravochniklari (e2e)', () => {
       const id = created.sources[0];
       const res = await http().patch(`/api/sales/lead-sources/${id}`).set(as('rustam')).send({ isActive: false }).expect(200);
       expect(res.body).toMatchObject({ id, isActive: false, sortOrder: 6, name: `${tag} KO'RGAZMA` });
-      const active = (await http().get('/api/sales/lead-sources?active=true').expect(200)).body as Row[];
+      const active = (await http().get('/api/sales/lead-sources?active=true').set(as('nilufar')).expect(200)).body as Row[];
       expect(active.some((r) => r.id === id)).toBe(false);
       expect(active.every((r) => r.isActive)).toBe(true);
-      const all = (await http().get('/api/sales/lead-sources').expect(200)).body as Row[];
+      const all = (await http().get('/api/sales/lead-sources').set(as('nilufar')).expect(200)).body as Row[];
       expect(all.find((r) => r.id === id)?.isActive).toBe(false);
     });
 
@@ -147,7 +147,7 @@ describe('Sales spravochniklari (e2e)', () => {
         expect(del.body.message).toMatch(/ta bitimda ishlatilmoqda — o'chirish o'rniga faolsizlantiring$/);
       }
       await http().patch(`/api/sales/lost-reasons/${res.body.id}`).set(as('rustam')).send({ isActive: false }).expect(200);
-      const active = (await http().get('/api/sales/lost-reasons?active=true').expect(200)).body as Row[];
+      const active = (await http().get('/api/sales/lost-reasons?active=true').set(as('nilufar')).expect(200)).body as Row[];
       expect(active.some((r) => r.id === res.body.id)).toBe(false);
       expect((await http().delete(`/api/sales/lost-reasons/${res.body.id}`).set(as('rustam')).expect(200)).body).toEqual({ id: res.body.id });
     });
@@ -164,7 +164,7 @@ describe('Sales spravochniklari (e2e)', () => {
       expect(res.body).toMatchObject({ name: `${tag} DLP`, project: null, basePrice: 120000000, isActive: true, sortOrder: 9 });
       expect(typeof res.body.basePrice).toBe('number');
 
-      const list = (await http().get('/api/sales/products').expect(200)).body as { id: string; basePrice: unknown }[];
+      const list = (await http().get('/api/sales/products').set(as('nilufar')).expect(200)).body as { id: string; basePrice: unknown }[];
       expect(list.every((p) => typeof p.basePrice === 'number')).toBe(true);
     });
 
@@ -193,7 +193,7 @@ describe('Sales spravochniklari (e2e)', () => {
   });
 
   it('GET /sales/dictionaries — faol yozuvlar bitta so‘rovda', async () => {
-    const res = await http().get('/api/sales/dictionaries').expect(200);
+    const res = await http().get('/api/sales/dictionaries').set(as('nilufar')).expect(200);
     expect(res.body.leadSources[0]).toEqual({ id: expect.any(String), name: expect.any(String) });
     expect(res.body.lostReasons.length).toBeGreaterThan(0);
     expect(res.body.products[0]).toEqual({ id: expect.any(String), name: expect.any(String), basePrice: expect.any(Number) });

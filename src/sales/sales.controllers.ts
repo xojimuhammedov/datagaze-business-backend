@@ -1,15 +1,20 @@
-import { Body, Controller, Delete, Get, Param, Patch, Post, Query } from '@nestjs/common';
+import { BadRequestException, Body, Controller, Delete, Get, Param, Patch, Post, Query } from '@nestjs/common';
 import { ApiTags } from '@nestjs/swagger';
 import { z } from 'zod';
-import { type ActorAccess, ActorAccessPipe, requireSalesDictEditor } from '../common/access.js';
-import { Actor, requireActor } from '../common/actor.js';
+import { type ActorAccess, ActorAccessPipe, forbid } from '../common/access.js';
+import { Actor } from '../common/actor.js';
 import { idParam } from '../common/zod.js';
 import { PrismaService } from '../prisma/prisma.service.js';
 import { DealsService } from './deals.service.js';
 import { SalesDictionariesService } from './dictionaries.service.js';
 import { ExecutionService } from './execution.service.js';
 import { OrganizationsService } from './organizations.service.js';
+import { dealActions, dealOwnerFor, ownScope, requireActivityWriter, requireDealEditor, requireDictEditor, requireSalesFlag, salesCan } from './sales-access.js';
+import { SalesScopeService } from './sales-scope.service.js';
 import * as S from './sales.schemas.js';
+
+// Har bir endpoint: actor (ActorAccessPipe) va uning Sales darajasi — ruxsatlar jadvali: src/sales/sales-access.ts
+const A = () => Actor(ActorAccessPipe);
 
 // ---------- Tashkilotlar va kontaktlar ----------
 @ApiTags('Sales · Tashkilotlar')
@@ -18,37 +23,45 @@ export class OrganizationsController {
   constructor(private readonly orgs: OrganizationsService) {}
 
   @Get('organizations')
-  list(@Query({ schema: S.orgListQuery }) q: z.infer<typeof S.orgListQuery>) {
+  list(@Query({ schema: S.orgListQuery }) q: z.infer<typeof S.orgListQuery>, @A() a: ActorAccess) {
+    salesCan(a);
     return this.orgs.list(q);
   }
 
   @Get('organizations/:id')
-  get(@Param('id', { schema: idParam }) id: string) {
-    return this.orgs.get(id);
+  async get(@Param('id', { schema: idParam }) id: string, @A() a: ActorAccess) {
+    salesCan(a);
+    const org = await this.orgs.get(id);
+    return { ...org, canEdit: salesCan(a).org, deals: org.deals.map((d) => ({ ...d, ...dealActions(a, d) })) };
   }
 
   @Post('organizations')
-  create(@Body({ schema: S.createOrgSchema }) body: S.CreateOrg, @Actor() actor: string | null) {
-    return this.orgs.create(body, requireActor(actor));
+  create(@Body({ schema: S.createOrgSchema }) body: S.CreateOrg, @A() a: ActorAccess) {
+    requireSalesFlag(a, 'org');
+    return this.orgs.create(body, a.id);
   }
 
   @Patch('organizations/:id')
-  update(@Param('id', { schema: idParam }) id: string, @Body({ schema: S.updateOrgSchema }) body: S.UpdateOrg) {
+  update(@Param('id', { schema: idParam }) id: string, @Body({ schema: S.updateOrgSchema }) body: S.UpdateOrg, @A() a: ActorAccess) {
+    requireSalesFlag(a, 'org');
     return this.orgs.update(id, body);
   }
 
   @Post('organizations/:id/contacts')
-  addContact(@Param('id', { schema: idParam }) id: string, @Body({ schema: S.createContactSchema }) body: S.CreateContact) {
+  addContact(@Param('id', { schema: idParam }) id: string, @Body({ schema: S.createContactSchema }) body: S.CreateContact, @A() a: ActorAccess) {
+    requireSalesFlag(a, 'org');
     return this.orgs.addContact(id, body);
   }
 
   @Patch('contacts/:id')
-  updateContact(@Param('id', { schema: idParam }) id: string, @Body({ schema: S.updateContactSchema }) body: S.UpdateContact) {
+  updateContact(@Param('id', { schema: idParam }) id: string, @Body({ schema: S.updateContactSchema }) body: S.UpdateContact, @A() a: ActorAccess) {
+    requireSalesFlag(a, 'org');
     return this.orgs.updateContact(id, body);
   }
 
   @Delete('contacts/:id')
-  removeContact(@Param('id', { schema: idParam }) id: string) {
+  removeContact(@Param('id', { schema: idParam }) id: string, @A() a: ActorAccess) {
+    requireSalesFlag(a, 'org');
     return this.orgs.removeContact(id);
   }
 }
@@ -57,76 +70,106 @@ export class OrganizationsController {
 @ApiTags('Sales · Bitimlar')
 @Controller('sales/deals')
 export class DealsController {
-  constructor(private readonly deals: DealsService) {}
+  constructor(
+    private readonly deals: DealsService,
+    private readonly scope: SalesScopeService,
+  ) {}
 
   @Get()
-  list(@Query({ schema: S.dealListQuery }) q: S.DealListQuery) {
-    return this.deals.list(q);
+  async list(@Query({ schema: S.dealListQuery }) q: S.DealListQuery, @A() a: ActorAccess) {
+    const can = salesCan(a);
+    const rows = await this.deals.list(q);
+    return rows.map(({ activities, ...d }) => ({ ...d, activities: can.seeActivity ? activities : [], ...dealActions(a, d) }));
   }
 
   @Get('stages')
-  stages() {
+  stages(@A() a: ActorAccess) {
+    salesCan(a);
     return this.deals.stages();
   }
 
+  // Bitim mas'uli tanlovi (spec Q7)
+  @Get('owners')
+  owners(@A() a: ActorAccess) {
+    salesCan(a);
+    return this.scope.owners();
+  }
+
   @Get(':id')
-  get(@Param('id', { schema: idParam }) id: string) {
-    return this.deals.get(id);
+  async get(@Param('id', { schema: idParam }) id: string, @A() a: ActorAccess) {
+    const can = salesCan(a);
+    const d = await this.deals.get(id);
+    return { ...d, activities: can.seeActivity ? d.activities : [], ...dealActions(a, d) };
   }
 
   @Post()
-  create(@Body({ schema: S.createDealSchema }) body: S.CreateDeal, @Actor() actor: string | null) {
-    return this.deals.create(body, requireActor(actor));
+  async create(@Body({ schema: S.createDealSchema }) body: S.CreateDeal, @A() a: ActorAccess) {
+    const ownerId = dealOwnerFor(a, body.ownerId);
+    if (!(await this.scope.isOwner(ownerId))) throw new BadRequestException("Mas'ul Sales xodimi bo'lishi kerak");
+    return this.deals.create({ ...body, ownerId }, a.id);
   }
 
   @Patch(':id')
-  update(@Param('id', { schema: idParam }) id: string, @Body({ schema: S.updateDealSchema }) body: S.UpdateDeal) {
+  async update(@Param('id', { schema: idParam }) id: string, @Body({ schema: S.updateDealSchema }) body: S.UpdateDeal, @A() a: ActorAccess) {
+    requireDealEditor(a, await this.scope.deal(id));
     return this.deals.update(id, body);
   }
 
   @Post(':id/stage')
-  moveStage(@Param('id', { schema: idParam }) id: string, @Body({ schema: S.moveStageSchema }) body: S.MoveStage, @Actor() actor: string | null) {
-    return this.deals.moveStage(id, body, requireActor(actor));
+  async moveStage(@Param('id', { schema: idParam }) id: string, @Body({ schema: S.moveStageSchema }) body: S.MoveStage, @A() a: ActorAccess) {
+    requireDealEditor(a, await this.scope.deal(id));
+    return this.deals.moveStage(id, body, a.id);
   }
 
   @Post(':id/transfer')
-  transfer(@Param('id', { schema: idParam }) id: string, @Body({ schema: S.transferSchema }) body: S.TransferInput, @Actor() actor: string | null) {
-    return this.deals.transfer(id, body, requireActor(actor));
+  async transfer(@Param('id', { schema: idParam }) id: string, @Body({ schema: S.transferSchema }) body: S.TransferInput, @A() a: ActorAccess) {
+    requireSalesFlag(a, 'transfer');
+    await this.scope.deal(id);
+    if (!(await this.scope.isOwner(body.toOwnerId))) throw new BadRequestException("Yangi mas'ul Sales xodimi bo'lishi kerak");
+    return this.deals.transfer(id, body, a.id);
   }
 
   @Get(':id/activities')
-  activities(@Param('id', { schema: idParam }) id: string) {
+  async activities(@Param('id', { schema: idParam }) id: string, @A() a: ActorAccess) {
+    requireSalesFlag(a, 'seeActivity');
+    await this.scope.deal(id);
     return this.deals.listActivities(id);
   }
 
   @Post(':id/activities')
-  addActivity(@Param('id', { schema: idParam }) id: string, @Body({ schema: S.activitySchema }) body: S.ActivityInput, @Actor() actor: string | null) {
-    return this.deals.addActivity(id, body, requireActor(actor));
+  async addActivity(@Param('id', { schema: idParam }) id: string, @Body({ schema: S.activitySchema }) body: S.ActivityInput, @A() a: ActorAccess) {
+    requireActivityWriter(a, await this.scope.deal(id), body.type);
+    return this.deals.addActivity(id, body, a.id);
   }
 
   @Post(':id/pilots')
-  addPilot(@Param('id', { schema: idParam }) id: string, @Body({ schema: S.pilotSchema }) body: S.PilotInput, @Actor() actor: string | null) {
-    return this.deals.addPilot(id, body, requireActor(actor));
+  async addPilot(@Param('id', { schema: idParam }) id: string, @Body({ schema: S.pilotSchema }) body: S.PilotInput, @A() a: ActorAccess) {
+    requireDealEditor(a, await this.scope.deal(id));
+    return this.deals.addPilot(id, body, a.id);
   }
 
   @Post(':id/tender')
-  addTender(@Param('id', { schema: idParam }) id: string, @Body({ schema: S.tenderSchema }) body: S.TenderInput, @Actor() actor: string | null) {
-    return this.deals.addTender(id, body, requireActor(actor));
+  async addTender(@Param('id', { schema: idParam }) id: string, @Body({ schema: S.tenderSchema }) body: S.TenderInput, @A() a: ActorAccess) {
+    requireDealEditor(a, await this.scope.deal(id));
+    return this.deals.addTender(id, body, a.id);
   }
 
   @Post(':id/contracts')
-  addContract(@Param('id', { schema: idParam }) id: string, @Body({ schema: S.contractSchema }) body: S.ContractInput, @Actor() actor: string | null) {
-    return this.deals.addContract(id, body, requireActor(actor));
+  async addContract(@Param('id', { schema: idParam }) id: string, @Body({ schema: S.contractSchema }) body: S.ContractInput, @A() a: ActorAccess) {
+    requireDealEditor(a, await this.scope.deal(id));
+    return this.deals.addContract(id, body, a.id);
   }
 
   @Post(':id/expenses')
-  addExpense(@Param('id', { schema: idParam }) id: string, @Body({ schema: S.expenseSchema }) body: S.ExpenseInput, @Actor() actor: string | null) {
-    return this.deals.addExpense(id, body, requireActor(actor));
+  async addExpense(@Param('id', { schema: idParam }) id: string, @Body({ schema: S.expenseSchema }) body: S.ExpenseInput, @A() a: ActorAccess) {
+    requireDealEditor(a, await this.scope.deal(id));
+    return this.deals.addExpense(id, body, a.id);
   }
 
   @Post(':id/attachments')
-  addAttachment(@Param('id', { schema: idParam }) id: string, @Body({ schema: S.attachmentSchema }) body: S.AttachmentInput, @Actor() actor: string | null) {
-    return this.deals.addAttachment(id, body, requireActor(actor));
+  async addAttachment(@Param('id', { schema: idParam }) id: string, @Body({ schema: S.attachmentSchema }) body: S.AttachmentInput, @A() a: ActorAccess) {
+    requireDealEditor(a, await this.scope.deal(id));
+    return this.deals.addAttachment(id, body, a.id);
   }
 }
 
@@ -134,76 +177,94 @@ export class DealsController {
 @ApiTags('Sales · Ijro')
 @Controller('sales')
 export class ExecutionController {
-  constructor(private readonly exec: ExecutionService) {}
+  constructor(
+    private readonly exec: ExecutionService,
+    private readonly scope: SalesScopeService,
+  ) {}
 
   @Get('pilots')
-  pilots(@Query({ schema: S.pilotListQuery }) q: z.infer<typeof S.pilotListQuery>) {
-    return this.exec.listPilots(q);
+  async pilots(@Query({ schema: S.pilotListQuery }) q: z.infer<typeof S.pilotListQuery>, @A() a: ActorAccess) {
+    salesCan(a);
+    return (await this.exec.listPilots(q)).map((p) => ({ ...p, canEdit: dealActions(a, p.deal).canEdit }));
   }
 
   @Post('pilots/:id/extend')
-  extend(@Param('id', { schema: idParam }) id: string, @Body({ schema: S.extendPilotSchema }) body: z.infer<typeof S.extendPilotSchema>, @Actor() actor: string | null) {
-    return this.exec.extendPilot(id, body, requireActor(actor));
+  async extend(@Param('id', { schema: idParam }) id: string, @Body({ schema: S.extendPilotSchema }) body: z.infer<typeof S.extendPilotSchema>, @A() a: ActorAccess) {
+    requireDealEditor(a, await this.scope.pilot(id));
+    return this.exec.extendPilot(id, body, a.id);
   }
 
   @Post('pilots/:id/close')
-  close(@Param('id', { schema: idParam }) id: string, @Body({ schema: S.closePilotSchema }) body: z.infer<typeof S.closePilotSchema>, @Actor() actor: string | null) {
-    return this.exec.closePilot(id, body, requireActor(actor));
+  async close(@Param('id', { schema: idParam }) id: string, @Body({ schema: S.closePilotSchema }) body: z.infer<typeof S.closePilotSchema>, @A() a: ActorAccess) {
+    requireDealEditor(a, await this.scope.pilot(id));
+    return this.exec.closePilot(id, body, a.id);
   }
 
   @Post('pilots/:id/clickup')
-  clickup(@Param('id', { schema: idParam }) id: string, @Body({ schema: S.clickupSchema }) body: z.infer<typeof S.clickupSchema>, @Actor() actor: string | null) {
-    return this.exec.addClickup(id, body.title, requireActor(actor));
+  async clickup(@Param('id', { schema: idParam }) id: string, @Body({ schema: S.clickupSchema }) body: z.infer<typeof S.clickupSchema>, @A() a: ActorAccess) {
+    requireDealEditor(a, await this.scope.pilot(id));
+    return this.exec.addClickup(id, body.title, a.id);
   }
 
   @Get('tenders')
-  tenders() {
-    return this.exec.listTenders();
+  async tenders(@A() a: ActorAccess) {
+    salesCan(a);
+    return (await this.exec.listTenders()).map((t) => ({ ...t, canEdit: dealActions(a, t.deal).canEdit }));
   }
 
   @Post('tenders/:id/stage')
-  moveTender(@Param('id', { schema: idParam }) id: string, @Body({ schema: S.moveTenderSchema }) body: z.infer<typeof S.moveTenderSchema>, @Actor() actor: string | null) {
-    return this.exec.moveTender(id, body, requireActor(actor));
+  async moveTender(@Param('id', { schema: idParam }) id: string, @Body({ schema: S.moveTenderSchema }) body: z.infer<typeof S.moveTenderSchema>, @A() a: ActorAccess) {
+    requireDealEditor(a, await this.scope.tender(id));
+    return this.exec.moveTender(id, body, a.id);
   }
 
   @Get('contracts')
-  contracts() {
-    return this.exec.listContracts();
+  async contracts(@A() a: ActorAccess) {
+    salesCan(a);
+    return (await this.exec.listContracts()).map((c) => ({ ...c, canEdit: dealActions(a, c.deal).canEdit }));
   }
 
   @Get('payments')
-  payments(@Query({ schema: S.paymentListQuery }) q: z.infer<typeof S.paymentListQuery>) {
-    return this.exec.listPayments(q);
+  async payments(@Query({ schema: S.paymentListQuery }) q: z.infer<typeof S.paymentListQuery>, @A() a: ActorAccess) {
+    salesCan(a);
+    return (await this.exec.listPayments(q)).map((p) => {
+      const x = dealActions(a, p.contract.deal);
+      return { ...p, canMarkPaid: x.canMarkPaid, canConfirm: x.canConfirmPayment };
+    });
   }
 
   @Post('payments/:id/received')
-  received(@Param('id', { schema: idParam }) id: string, @Body({ schema: S.markReceivedSchema }) body: z.infer<typeof S.markReceivedSchema>, @Actor() actor: string | null) {
-    return this.exec.markReceived(id, body, requireActor(actor));
+  async received(@Param('id', { schema: idParam }) id: string, @Body({ schema: S.markReceivedSchema }) body: z.infer<typeof S.markReceivedSchema>, @A() a: ActorAccess) {
+    if (!dealActions(a, await this.scope.payment(id)).canMarkPaid) forbid();
+    return this.exec.markReceived(id, body, a.id);
   }
 
   @Post('payments/:id/confirm')
-  confirm(@Param('id', { schema: idParam }) id: string, @Actor() actor: string | null) {
-    return this.exec.confirmPayment(id, requireActor(actor));
+  async confirm(@Param('id', { schema: idParam }) id: string, @A() a: ActorAccess) {
+    if (!dealActions(a, await this.scope.payment(id)).canConfirmPayment) forbid();
+    return this.exec.confirmPayment(id, a.id);
   }
 
   @Get('audit')
-  audit(@Query({ schema: S.auditQuery }) q: z.infer<typeof S.auditQuery>) {
+  audit(@Query({ schema: S.auditQuery }) q: z.infer<typeof S.auditQuery>, @A() a: ActorAccess) {
+    requireSalesFlag(a, 'seeActivity');
     return this.exec.listAudit(q);
   }
 
+  // Sales xodimi — faqat o'z ishlari (so'ralgan ownerId e'tiborsiz)
   @Get('today')
-  today(@Query({ schema: S.ownerQuery }) q: z.infer<typeof S.ownerQuery>) {
-    return this.exec.todayTasks(q.ownerId);
+  today(@Query({ schema: S.ownerQuery }) q: z.infer<typeof S.ownerQuery>, @A() a: ActorAccess) {
+    return this.exec.todayTasks(ownScope(a, q.ownerId));
   }
 
   @Get('reports/summary')
-  summary(@Query({ schema: S.ownerQuery }) q: z.infer<typeof S.ownerQuery>) {
-    return this.exec.summary(q.ownerId);
+  summary(@Query({ schema: S.ownerQuery }) q: z.infer<typeof S.ownerQuery>, @A() a: ActorAccess) {
+    return this.exec.summary(ownScope(a, q.ownerId));
   }
 }
 
 // ---------- Spravochniklar: lid manbalari, rad sabablari, mahsulotlar ----------
-// O'qish — Sales'ga kiradigan barcha rollar; yozish — faqat Sales admin (dict: 'all'), qolganlarga 403.
+// O'qish — Sales darajasi bor barcha rollar; yozish — faqat Sales admin (dict: 'all'), qolganlarga 403.
 @ApiTags('Sales · Spravochniklar')
 @Controller('sales')
 export class SalesDictionaryItemsController {
@@ -211,73 +272,76 @@ export class SalesDictionaryItemsController {
 
   // --- Lid manbalari ---
   @Get('lead-sources')
-  leadSources(@Query({ schema: S.salesDictListQuery }) q: z.infer<typeof S.salesDictListQuery>) {
+  leadSources(@Query({ schema: S.salesDictListQuery }) q: z.infer<typeof S.salesDictListQuery>, @A() a: ActorAccess) {
+    salesCan(a);
     return this.dicts.list('lead-sources', q.active);
   }
 
   @Post('lead-sources')
   createLeadSource(@Body({ schema: S.salesDictCreateSchema }) body: S.SalesDictCreate, @Actor(ActorAccessPipe) a: ActorAccess) {
-    requireSalesDictEditor(a);
+    requireDictEditor(a, 'all');
     return this.dicts.create('lead-sources', body);
   }
 
   @Patch('lead-sources/:id')
   updateLeadSource(@Param('id', { schema: idParam }) id: string, @Body({ schema: S.salesDictUpdateSchema }) body: S.SalesDictUpdate, @Actor(ActorAccessPipe) a: ActorAccess) {
-    requireSalesDictEditor(a);
+    requireDictEditor(a, 'all');
     return this.dicts.update('lead-sources', id, body);
   }
 
   @Delete('lead-sources/:id')
   removeLeadSource(@Param('id', { schema: idParam }) id: string, @Actor(ActorAccessPipe) a: ActorAccess) {
-    requireSalesDictEditor(a);
+    requireDictEditor(a, 'all');
     return this.dicts.remove('lead-sources', id);
   }
 
   // --- Rad sabablari ---
   @Get('lost-reasons')
-  lostReasons(@Query({ schema: S.salesDictListQuery }) q: z.infer<typeof S.salesDictListQuery>) {
+  lostReasons(@Query({ schema: S.salesDictListQuery }) q: z.infer<typeof S.salesDictListQuery>, @A() a: ActorAccess) {
+    salesCan(a);
     return this.dicts.list('lost-reasons', q.active);
   }
 
   @Post('lost-reasons')
   createLostReason(@Body({ schema: S.salesDictCreateSchema }) body: S.SalesDictCreate, @Actor(ActorAccessPipe) a: ActorAccess) {
-    requireSalesDictEditor(a);
+    requireDictEditor(a, 'all');
     return this.dicts.create('lost-reasons', body);
   }
 
   @Patch('lost-reasons/:id')
   updateLostReason(@Param('id', { schema: idParam }) id: string, @Body({ schema: S.salesDictUpdateSchema }) body: S.SalesDictUpdate, @Actor(ActorAccessPipe) a: ActorAccess) {
-    requireSalesDictEditor(a);
+    requireDictEditor(a, 'all');
     return this.dicts.update('lost-reasons', id, body);
   }
 
   @Delete('lost-reasons/:id')
   removeLostReason(@Param('id', { schema: idParam }) id: string, @Actor(ActorAccessPipe) a: ActorAccess) {
-    requireSalesDictEditor(a);
+    requireDictEditor(a, 'all');
     return this.dicts.remove('lost-reasons', id);
   }
 
   // --- Mahsulotlar ---
   @Get('products')
-  products(@Query({ schema: S.salesDictListQuery }) q: z.infer<typeof S.salesDictListQuery>) {
+  products(@Query({ schema: S.salesDictListQuery }) q: z.infer<typeof S.salesDictListQuery>, @A() a: ActorAccess) {
+    salesCan(a);
     return this.dicts.list('products', q.active);
   }
 
   @Post('products')
   createProduct(@Body({ schema: S.productCreateSchema }) body: S.ProductCreate, @Actor(ActorAccessPipe) a: ActorAccess) {
-    requireSalesDictEditor(a);
+    requireDictEditor(a, 'all');
     return this.dicts.create('products', body);
   }
 
   @Patch('products/:id')
   updateProduct(@Param('id', { schema: idParam }) id: string, @Body({ schema: S.productUpdateSchema }) body: S.ProductUpdate, @Actor(ActorAccessPipe) a: ActorAccess) {
-    requireSalesDictEditor(a);
+    requireDictEditor(a, 'all');
     return this.dicts.update('products', id, body);
   }
 
   @Delete('products/:id')
   removeProduct(@Param('id', { schema: idParam }) id: string, @Actor(ActorAccessPipe) a: ActorAccess) {
-    requireSalesDictEditor(a);
+    requireDictEditor(a, 'all');
     return this.dicts.remove('products', id);
   }
 }
@@ -293,7 +357,8 @@ export class SalesDictionariesController {
 
   // Faol lid manbalari, rad sabablari, mahsulotlar (+ xarajat kategoriyalari, tender bosqichlari)
   @Get()
-  async all() {
+  async all(@A() a: ActorAccess) {
+    salesCan(a);
     const [active, expenseCategories, tenderStages] = await Promise.all([
       this.dicts.active(),
       this.prisma.expenseCategory.findMany({ orderBy: { name: 'asc' } }),
@@ -302,24 +367,28 @@ export class SalesDictionariesController {
     return { ...active, expenseCategories, tenderStages };
   }
 
-  // Xarajat kategoriyalari va tender bosqichlari — keyingi bosqichda alohida endpointlarga o'tadi
+  // Tender bosqichlari — Sales admin; xarajat kategoriyalari — Finance ham (spec Q6). To'liq CRUD — 12-tiket
   @Post('tender-stages')
-  createTenderStage(@Body({ schema: S.tenderStageSchema }) body: z.infer<typeof S.tenderStageSchema>) {
+  createTenderStage(@Body({ schema: S.tenderStageSchema }) body: z.infer<typeof S.tenderStageSchema>, @A() a: ActorAccess) {
+    requireDictEditor(a, 'all');
     return this.prisma.tenderStage.create({ data: body });
   }
 
   @Post(':kind')
-  create(@Param('kind', { schema: S.dictKind }) _kind: z.infer<typeof S.dictKind>, @Body({ schema: S.dictItemSchema }) body: { name: string }) {
+  create(@Param('kind', { schema: S.dictKind }) _kind: z.infer<typeof S.dictKind>, @Body({ schema: S.dictItemSchema }) body: { name: string }, @A() a: ActorAccess) {
+    requireDictEditor(a, 'expense');
     return this.prisma.expenseCategory.create({ data: body });
   }
 
   @Patch(':kind/:id')
-  update(@Param('kind', { schema: S.dictKind }) _kind: z.infer<typeof S.dictKind>, @Param('id', { schema: idParam }) id: string, @Body({ schema: S.dictItemSchema }) body: { name: string }) {
+  update(@Param('kind', { schema: S.dictKind }) _kind: z.infer<typeof S.dictKind>, @Param('id', { schema: idParam }) id: string, @Body({ schema: S.dictItemSchema }) body: { name: string }, @A() a: ActorAccess) {
+    requireDictEditor(a, 'expense');
     return this.prisma.expenseCategory.update({ where: { id }, data: body });
   }
 
   @Delete(':kind/:id')
-  remove(@Param('kind', { schema: S.dictKind }) _kind: z.infer<typeof S.dictKind>, @Param('id', { schema: idParam }) id: string) {
+  remove(@Param('kind', { schema: S.dictKind }) _kind: z.infer<typeof S.dictKind>, @Param('id', { schema: idParam }) id: string, @A() a: ActorAccess) {
+    requireDictEditor(a, 'expense');
     return this.prisma.expenseCategory.delete({ where: { id } });
   }
 }

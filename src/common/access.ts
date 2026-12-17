@@ -123,13 +123,7 @@ export function requireAdmin(a: ActorAccess) {
   if (!isAdmin(a)) forbid();
 }
 
-// Sales spravochniklari (lid manbalari, rad sabablari, mahsulotlar) — frontend dict: 'all', ya'ni faqat Sales admin.
-// Finance (dict: 'expense') faqat xarajat kategoriyalarini tahrirlaydi.
-export const canEditSalesDict = (a: ActorAccess) => a.sales === 'admin';
-
-export function requireSalesDictEditor(a: ActorAccess) {
-  if (!canEditSalesDict(a)) forbid();
-}
+// Sales ruxsatlari: src/sales/sales-access.ts
 
 // Hodisa ruxsatlari: src/hr/event-workflow.ts
 
