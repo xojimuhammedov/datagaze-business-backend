@@ -41,5 +41,5 @@ Sabablari va rad etilgan variantlar: `docs/adr/0003-sessiya-tokeni-va-admin-berg
 - **Testlar.** `test/auth.e2e-spec.ts` dev sarlavhasi o'chiq holatda ishlaydi. Brauzerda tekshirildi: xato parol, vaqtinchalik parol, parol berish, chiqish, sessiya tugashi, dev rejimi.
 
 **Ochiq:**
-- `/uploads/...` fayllari (kasallik varaqalari ham) login ortida emas: nomi tasodifiy UUID, lekin havolani bilgan odam ochadi.
+- `/uploads/...` fayllari (kasallik varaqalari ham) login ortida emas edi — sales-zanjir 02-tiketda yopildi.
 - Sales bitim endpointlari endi login talab qiladi, lekin Sales darajasi (`rep`, `manager`, …) serverda tekshirilmaydi. Sales sahifalari API'ga o'tganda qilinadi.

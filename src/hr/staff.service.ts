@@ -1,5 +1,6 @@
 import { BadRequestException, ConflictException, Injectable, NotFoundException } from '@nestjs/common';
 import { randomUUID } from 'node:crypto';
+import { UPLOADS_DIR } from '../common/uploads.js';
 import { mkdir, unlink, writeFile } from 'node:fs/promises';
 import { join } from 'node:path';
 import { z } from 'zod';
@@ -36,8 +37,8 @@ export const empNoSalary = { omit: { salary: true } } as const;
 const EMP_BRIEF_ROW = { id: true, fullName: true, email: true, departmentId: true, positionId: true, roleId: true, status: true, photoUrl: true } as const;
 
 // ---------- Xodim rasmi ----------
-// Fayllar backend/uploads/employees ichida, main.ts ularni /uploads/... manzilida beradi
-export const UPLOADS_DIR = join(process.cwd(), 'uploads');
+// Fayllar backend/uploads/employees ichida; GET /api/files/employees/<nom> orqali beriladi (src/files)
+export { UPLOADS_DIR };
 const PHOTO_DIR = join(UPLOADS_DIR, 'employees');
 const PHOTO_TYPES: Record<string, string> = { 'image/jpeg': '.jpg', 'image/png': '.png', 'image/webp': '.webp' };
 export type UploadedImage = { buffer: Buffer; mimetype: string; size: number };

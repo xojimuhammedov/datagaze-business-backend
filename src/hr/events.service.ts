@@ -217,6 +217,21 @@ export class EventsService implements OnApplicationBootstrap {
     return this.detailView(e, a, await this.typeConfig(e.type));
   }
 
+  // Fayl yuklab olish (src/files): hodisani ko'ra oladigan xodim
+  async assertEventVisible(id: string, a: ActorAccess) {
+    const e = await this.prisma.event.findUnique({ where: { id }, include: withDept });
+    if (!e) throw new NotFoundException('Hodisa topilmadi');
+    if (!canSee(a, wf(e))) forbid();
+  }
+
+  // Hisobot fayli: muallif (egasi yoki hodisa yaratuvchisi) yoki hisobotlar ro'yxati doirasidagi xodim
+  async assertReportVisible(id: string, a: ActorAccess) {
+    const r = await this.prisma.report.findUnique({ where: { id }, include: { employee: { select: { departmentId: true } }, event: { select: { createdById: true } } } });
+    if (!r) throw new NotFoundException('Hisobot topilmadi');
+    if (r.employeeId === a.id || r.event?.createdById === a.id) return;
+    requireInScope(a, r.employee.departmentId);
+  }
+
   // Javobdagi amal belgilari: frontend tugmalarni shularga qarab ko'rsatadi (o'zida qoida nusxasi yo'q)
   private view<T extends EventRow>(e: T, a: ActorAccess, cfg: EventTypeConfig) {
     const { canSee: _seen, ...can } = actions(a, wf(e), cfg);

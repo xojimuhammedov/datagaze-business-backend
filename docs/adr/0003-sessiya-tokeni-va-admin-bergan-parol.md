@@ -19,4 +19,4 @@ Actor avval `x-user-id` sarlavhasidan olinardi: sarlavhani almashtirgan har kim 
 
 - Yangi endpoint standart holatda yopiq; ochig'i `@Public()` bilan belgilanadi.
 - Token frontendda `localStorage` da turadi, XSS bo'lsa o'qilishi mumkin. HTTPS va bitta origin bo'lganda cookie'ga o'tish ma'qul.
-- `/uploads/...` fayllari hali login ortida emas: nomi tasodifiy UUID, lekin havolani bilgan odam ochadi.
+- `/uploads/...` fayllari avval login ortida emas edi; sales-zanjir 02-tiketda yopildi (`GET /api/files`, ruxsat bilan).

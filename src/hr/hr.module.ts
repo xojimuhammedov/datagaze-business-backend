@@ -10,5 +10,6 @@ import { WorkforceService } from './workforce.service.js';
 @Module({
   controllers: [StaffController, RecruitingController, EventsController, WorkforceController, HrSettingsController, AttendanceController],
   providers: [StaffService, RecruitingService, EventsService, WorkforceService, HrSettingsService, AttendanceService],
+  exports: [EventsService],
 })
 export class HrModule {}

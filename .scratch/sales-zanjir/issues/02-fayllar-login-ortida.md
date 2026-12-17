@@ -1,6 +1,6 @@
 # Yuklangan fayllar login ortida (HR va Sales)
 
-Status: ready-for-agent
+Status: resolved
 Blocked by: —
 
 Spec: `../spec.md` (Q11); `docs/adr/0003-sessiya-tokeni-va-admin-bergan-parol.md` (Consequences)
@@ -19,3 +19,21 @@ Spec: `../spec.md` (Q11); `docs/adr/0003-sessiya-tokeni-va-admin-bergan-parol.md
 ## Tayyor bo'lganda
 
 - Loginsiz yoki ruxsatsiz fayl so'rovi — 401/403. Brauzerda xodim rasmi va hodisa fayli ochiladi.
+
+## Comments
+
+**2026-12-17: bajarildi.**
+
+- **Backend.** `main.ts` dagi statik `/uploads` olib tashlandi. `GET /api/files/:kind/:name` (`src/files/`): `kind` — `employees`, `events`, `reports`; nom faqat `<uuid>.<kengaytma>` (yo'l bilan chalkashtirib bo'lmaydi, aks holda 400). Ruxsat:
+  - xodim rasmi — har qanday kirgan xodim;
+  - hodisa fayli — hodisani ko'ra oladigan xodim (`canSee`, hodisalar bilan bir xil);
+  - hisobot fayli — muallif (egasi yoki hodisa yaratuvchisi) yoki bo'lim doirasidagi xodim (Hisobotlar ro'yxati bilan bir xil).
+  Javob: asl fayl nomi (`Content-Disposition`), `nosniff`, `Cache-Control: private`.
+- **Umumiy yordamchi** `src/common/uploads.ts`: `UPLOADS_DIR`, `docUpload` (25 MB, PDF/JPG/PNG/WEBP/DOCX/XLSX), `storeUpload`. Sales 06 va 07-tiketlar shu bilan yuklaydi; ularning fayl turi (`kind`) va ruxsati o'sha tiketlarda qo'shiladi.
+- **Frontend.** `fileUrl` o'rniga `fetchFile` (token bilan, blob): rasmlar — `useFileSrc` (Person, xodim kartasi va formasi), hujjatlar — `FileLink` (yangi oynada; popup bloklansa yuklab olinadi). Xato xabarlari: "Fayl topilmadi", "Bu faylni ko'rishga ruxsat yo'q".
+- **Tekshirildi:** e2e `test/files.e2e-spec.ts` (egasi va o'z bo'lim boshlig'i — 200, boshqa bo'lim boshlig'i — 403, noto'g'ri nom — 400); lokal serverda eski `/uploads/...` — 404, tokensiz — 401; brauzerda xodim rasmi va hodisa fayli token bilan ochildi.
+
+**Ochiq:**
+- Fayl ruxsati hodisa va hisobotlarning ko'rish qoidasiga tayanadi, u esa rolning HR sahifalarini tekshirmaydi. Seed'dagi "Sales xodimi" roli (`scope: 'all'`, `ownEventsOnly: false`, HR sahifalari yo'q) barcha hodisalarni — va endi ularning fayllarini — ko'radi; `GET /api/hr/events` ham 200. Tuzatish: HR endpointlari va fayllar sahifa ruxsatini ham tekshirsin.
+- Yangi oynada ochish brauzer panelida popup sifatida bloklandi; fayl token bilan kelishi tekshirildi, oyna ochilishi — foydalanuvchi brauzerida tekshirilmagan.
+- Rasm `blob:` manzillari sahifa yopilguncha xotirada qoladi (kesh 30 daqiqa) — xodimlar soni kichik, sezilmaydi.

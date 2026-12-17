@@ -4,7 +4,6 @@ import type { NestExpressApplication } from '@nestjs/platform-express';
 import { DocumentBuilder, SwaggerModule } from '@nestjs/swagger';
 import { AppModule } from './app.module.js';
 import { PrismaExceptionFilter } from './common/prisma-exception.filter.js';
-import { UPLOADS_DIR } from './hr/staff.service.js';
 
 try {
   process.loadEnvFile();
@@ -21,8 +20,7 @@ async function bootstrap() {
   const app = await NestFactory.create<NestExpressApplication>(AppModule);
 
   app.setGlobalPrefix('api', { exclude: ['health'] });
-  // Yuklangan fayllar (xodim rasmlari): http://localhost:4000/uploads/...
-  app.useStaticAssets(UPLOADS_DIR, { prefix: '/uploads', maxAge: '7d', index: false });
+  // Yuklangan fayllar statik berilmaydi: GET /api/files/... — login va ruxsat bilan (src/files, ADR-0003)
   app.enableCors({
     origin: (process.env.CORS_ORIGINS ?? 'http://localhost:5174').split(',').map((s) => s.trim()),
   });

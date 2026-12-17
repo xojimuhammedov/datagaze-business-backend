@@ -65,7 +65,7 @@ describe('Autentifikatsiya (e2e)', () => {
     const asAdmin = { 'x-user-id': people.admin.id };
     await http().get('/health').expect(200);
     await http().get('/api/auth/config').expect(200, { devHeader: false });
-    for (const path of ['/api/hr/employees', '/api/hr/employees/brief', '/api/hr/dictionaries', '/api/hr/approvals', '/api/admin/roles', '/api/sales/deals', '/api/auth/me']) {
+    for (const path of ['/api/hr/employees', '/api/hr/employees/brief', '/api/hr/dictionaries', '/api/hr/approvals', '/api/admin/roles', '/api/sales/deals', '/api/auth/me', '/api/files/employees/00000000-0000-0000-0000-000000000000.png']) {
       await http().get(path).set(asAdmin).expect(401);
       await http().get(path).expect(401);
     }
