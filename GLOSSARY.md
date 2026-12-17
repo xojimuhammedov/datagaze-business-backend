@@ -101,3 +101,38 @@ Ish jadvalida ish kuni bo'lsa ham ishlanmaydigan rasmiy dam olish kuni. **Tabel*
 
 **Signal**:
 **Davomat** va **Hodisa**lardan avtomatik aniqlangan, e'tibor talab qiladigan holat: sababsiz kelmaslik, kechikish, erta ketish, hisobot muddati o'tgani yoki sinov muddati tugayotgani. Qo'lda yaratilmaydi, faqat yopiladi.
+
+### Sales
+
+**Bitim**:
+Bitta **Tashkilot**ga bitta mahsulotni sotish jarayoni, lid'dan yillik yangilanishgacha. Bir tashkilot va mahsulot uchun bir vaqtda bitta ochiq bitim.
+_Avoid_: Deal, Sdelka
+
+**Tashkilot**:
+Mijoz yoki potentsial mijoz bo'lgan yuridik shaxs, STIR bilan.
+
+**Mas'ul**:
+**Bitim**ni yurituvchi Sales xodimi. Bitimni faqat mas'ul (yoki admin) o'zgartiradi, mas'ulni **Sales rahbari** almashtiradi.
+
+**Sales darajasi**:
+Rolning Sales modulidagi ruxsatlar to'plami: Sales xodimi, **Sales rahbari**, Finance yoki Admin.
+
+**Sales rahbari**:
+Barcha bitimlarni ko'radigan, mas'ulni almashtiradigan va izoh qoldiradigan Sales darajasi. Ma'lumot kiritmaydi.
+_Avoid_: Rahbar (u CEO ma'nosida)
+
+**Test pilot**:
+**Tashkilot**ga mahsulotni muddatli va cheklangan foydalanuvchilar bilan bepul berish. Natija — "Oladi" yoki "Olmaydi".
+
+**To'lov rejasi**:
+Shartnoma bo'yicha kutilgan to'lovlar: avans 30%, qoldiq 70%. Sales xodimi "keldi" deb belgilaydi, Finance tasdiqlaydi; faqat tasdiqlangani tushum.
+
+**Yangilanish**:
+Shartnomaning keyingi yili: 1-yil summasining 30% miqdoridagi support to'lovi. To'langach bitim yana **Faol mijoz**.
+
+**Faol mijoz**:
+Avansi tasdiqlangan **Bitim**. Bu bosqichga faqat tizim o'tkazadi.
+
+**Sotuv paneli**:
+Sales ko'rsatkichlari sahifasi (TZ'da "Rahbar paneli").
+_Avoid_: Rahbar paneli
