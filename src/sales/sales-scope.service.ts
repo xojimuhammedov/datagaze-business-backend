@@ -35,6 +35,10 @@ export class SalesScopeService {
     return this.found(await this.prisma.tender.findUnique({ where: { id }, select: { deal: { select: { ownerId: true } } } }), 'Tender').deal;
   }
 
+  async contract(id: string): Promise<Owner> {
+    return this.found(await this.prisma.contract.findUnique({ where: { id }, select: { deal: { select: { ownerId: true } } } }), 'Shartnoma').deal;
+  }
+
   async payment(id: string): Promise<Owner> {
     return this.found(await this.prisma.payment.findUnique({ where: { id }, select: { contract: { select: { deal: { select: { ownerId: true } } } } } }), "To'lov").contract.deal;
   }

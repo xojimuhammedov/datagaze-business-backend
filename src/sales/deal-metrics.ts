@@ -3,10 +3,13 @@
 // Tushum — faqat Finance tasdiqlagan to'lovlar (FR-26). Prisma include/select qismi
 export const PAID_PAYMENTS = { contracts: { select: { payments: { where: { status: 'paid' }, select: { paidAmount: true } } } } } as const;
 
-type WithPayments = { contracts: { payments: { paidAmount: bigint | null }[] }[] };
+// status bo'lmasa — so'rovning o'zi faqat paid'ni olgan (PAID_PAYMENTS); bo'lsa — paid bo'lmaganlari tashlanadi
+// (bitim kartochkasi barcha to'lovlarni oladi: «keldi» deb belgilangan, lekin tasdiqlanmagani tushum emas)
+type WithPayments = { contracts: { payments: { paidAmount: bigint | null; status?: string }[] }[] };
 
 export const sum = (xs: bigint[]) => xs.reduce((s, x) => s + x, 0n);
-export const revenueOf = (d: WithPayments) => sum(d.contracts.flatMap((c) => c.payments.map((p) => p.paidAmount ?? 0n)));
+export const revenueOf = (d: WithPayments) =>
+  sum(d.contracts.flatMap((c) => c.payments.filter((p) => (p.status ?? 'paid') === 'paid').map((p) => p.paidAmount ?? 0n)));
 
 // "Qotib qolgan" (R-05): ochiq bitimda 14 kundan ortiq faoliyat ham, bosqich o'zgarishi ham yo'q
 export const STALLED_DAYS = 14;

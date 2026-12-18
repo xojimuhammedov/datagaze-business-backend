@@ -429,7 +429,7 @@ async function seedSales() {
       end: day(c.end)!,
       yearNo: c.yearNo,
       parentId: c.parentId,
-      file: c.file,
+      file: null, // mock'dagi fayl nomlari soxta — shartnoma fayli faqat yuklash orqali
       draft: c.draft,
     })),
   });

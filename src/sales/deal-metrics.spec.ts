@@ -34,3 +34,19 @@ describe('revenueOf (FR-26)', () => {
     expect(revenueOf({ contracts: [] })).toBe(0n);
   });
 });
+
+describe('revenueOf (FR-26)', () => {
+  it('faqat Finance tasdiqlagan to‘lov tushum; «keldi» deb belgilangani — yo‘q', () => {
+    const d = {
+      contracts: [
+        { payments: [{ paidAmount: 30n, status: 'paid' }, { paidAmount: 70n, status: 'awaiting_confirm' }, { paidAmount: null, status: 'planned' }] },
+        { payments: [{ paidAmount: 9n, status: 'paid' }] },
+      ],
+    };
+    expect(revenueOf(d)).toBe(39n);
+  });
+
+  it('status tanlanmagan bo‘lsa (so‘rov faqat paid olgan) — hammasi hisoblanadi', () => {
+    expect(revenueOf({ contracts: [{ payments: [{ paidAmount: 5n }, { paidAmount: 7n }] }] })).toBe(12n);
+  });
+});

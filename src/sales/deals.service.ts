@@ -116,9 +116,9 @@ export class DealsService {
             clickup: { orderBy: { syncedAt: 'desc' } },
           },
         },
-        tender: { include: { stage: true, history: { orderBy: { at: 'asc' }, include: { from: true, to: true } } } },
+        tender: { include: { stage: true, history: { orderBy: [{ at: 'asc' }, { id: 'asc' }], include: { from: true, to: true, by: { select: { id: true, fullName: true } } } } } },
         expenses: { orderBy: { at: 'desc' }, include: { category: true } },
-        contracts: { orderBy: { yearNo: 'asc' }, include: { payments: { orderBy: { due: 'asc' } } } },
+        contracts: { orderBy: { yearNo: 'asc' }, include: { payments: { orderBy: { due: 'asc' }, include: { confirmedBy: { select: { id: true, fullName: true } } } } } },
         attachments: { orderBy: { at: 'desc' }, include: { by: { select: { id: true, fullName: true } } } },
         auditLogs: { orderBy: { at: 'desc' }, take: 50, include: { by: { select: { id: true, fullName: true } } } },
       },
@@ -363,8 +363,14 @@ export class DealsService {
     return this.prisma.$transaction((tx) => this.createTender(tx, dealId, dto, deal.expectedAmount, actor));
   }
 
+  // Shartnoma odatda bosqich o'tishida yaratiladi; bu yo'l — faqat Shartnoma bosqichida va shartnomasi yo'q bitimga
   addContract(dealId: string, dto: ContractInput, actor: string) {
-    return this.prisma.$transaction((tx) => this.createContract(tx, dealId, dto, actor));
+    return this.prisma.$transaction(async (tx) => {
+      const deal = await tx.deal.findUniqueOrThrow({ where: { id: dealId }, include: { _count: { select: { contracts: true } } } });
+      if (deal.stage !== 'contract') throw new BadRequestException('Shartnoma faqat «Shartnoma» bosqichidagi bitimga qo‘shiladi');
+      if (deal._count.contracts) throw new BadRequestException('Bu bitimda shartnoma allaqachon bor');
+      return this.createContract(tx, dealId, dto, actor);
+    });
   }
 
   // FR-17, FR-23: test yoki tender xarajati — pilot/tender shu bitimniki bo'lishi shart
@@ -438,6 +444,8 @@ export class DealsService {
   }
 
   private async createContract(tx: Tx, dealId: string, c: ContractInput, actor: string) {
+    const twin = await tx.contract.findUnique({ where: { number: c.number }, select: { deal: { select: { organization: { select: { name: true } } } } } });
+    if (twin) throw new ConflictException(`${c.number} raqamli shartnoma mavjud: ${twin.deal.organization.name}`);
     const advance = (c.amount * BigInt(ADVANCE_PERCENT)) / 100n;
     const contract = await tx.contract.create({
       data: {
@@ -447,7 +455,6 @@ export class DealsService {
         amount: c.amount,
         start: c.start,
         end: c.end,
-        file: c.file,
         payments: {
           create: [
             { type: 'advance', percent: ADVANCE_PERCENT, amount: advance, due: c.advanceDue ?? addDays(c.signedAt, ADVANCE_DAYS) },

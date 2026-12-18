@@ -61,10 +61,19 @@ export class FilesController {
       await this.events.assertReportVisible(f.reportId, a);
       return f.name;
     }
-    // Xarajat cheki: bitimni ko'ra oladigan har qanday Sales darajasi (Finance ham — spec Q6)
-    salesCan(a);
-    const x = await this.prisma.expense.findFirst({ where: { file: url }, select: { fileName: true } });
-    if (!x) throw missing();
-    return x.fileName;
+    // Xarajat cheki va shartnoma fayli: bitimni ko'ra oladigan har qanday Sales darajasi (Finance ham — spec Q6)
+    if (kind === 'expenses') {
+      salesCan(a);
+      const x = await this.prisma.expense.findFirst({ where: { file: url }, select: { fileName: true } });
+      if (!x) throw missing();
+      return x.fileName;
+    }
+    if (kind === 'contracts') {
+      salesCan(a);
+      const c = await this.prisma.contract.findFirst({ where: { file: url }, select: { fileName: true } });
+      if (!c) throw missing();
+      return c.fileName;
+    }
+    throw missing();
   }
 }

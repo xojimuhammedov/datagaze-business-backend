@@ -117,17 +117,22 @@ export const tenderSchema = z.object({
   amount: zMoney.optional(),
 });
 export type TenderInput = z.infer<typeof tenderSchema>;
+// Tender ma'lumotlari (FR-21); bosqich — faqat POST /tenders/:id/stage orqali
+export const updateTenderSchema = tenderSchema.omit({ stageId: true }).partial();
+export type UpdateTenderInput = z.infer<typeof updateTenderSchema>;
 
-export const contractSchema = z.object({
-  number: zText,
-  signedAt: zDate,
-  amount: zMoney,
-  start: zDate,
-  end: zDate,
-  file: z.string().optional(),
-  advanceDue: zDate.optional(),
-  balanceDue: zDate.optional(),
-});
+// Fayl bu yerda qabul qilinmaydi — POST /sales/contracts/:id/file orqali yuklanadi
+export const contractSchema = z
+  .object({
+    number: zText,
+    signedAt: zDate,
+    amount: zMoney,
+    start: zDate,
+    end: zDate,
+    advanceDue: zDate.optional(),
+    balanceDue: zDate.optional(),
+  })
+  .refine((c) => c.end >= c.start, { message: 'Tugash sanasi boshlanishdan oldin bo‘lmasin', path: ['end'] });
 export type ContractInput = z.infer<typeof contractSchema>;
 
 // Bosqichni o'zgartirish — kirish shartlari shu so'rov ichida yuboriladi (bitta tranzaksiya)
@@ -179,6 +184,8 @@ export const paymentListQuery = z.object({
   contractId: zId.optional(),
 });
 export const markReceivedSchema = z.object({ paidAmount: zMoney, paidAt: zDate });
+// FR-25: to'lov muddati qo'lda o'zgartiriladi
+export const updatePaymentSchema = z.object({ due: zDate });
 
 export const ownerQuery = z.object({ ownerId: zEmpId.optional() });
 export const auditQuery = z.object({

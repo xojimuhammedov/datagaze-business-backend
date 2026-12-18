@@ -5,6 +5,7 @@ import { addDays, today, ymd } from '../common/dates.js';
 import { storeUpload, type UploadedFileData } from '../common/uploads.js';
 import type { ClickupStatus } from '../generated/prisma/enums.js';
 import { PrismaService } from '../prisma/prisma.service.js';
+import { diffFields } from './audit.js';
 import { audit, dealCard } from './deals.service.js';
 import { som, STAGE_LABEL } from './sales.constants.js';
 import type {
@@ -15,6 +16,7 @@ import type {
   moveTenderSchema,
   paymentListQuery,
   pilotListQuery,
+  UpdateTenderInput,
 } from './sales.schemas.js';
 
 const dealRef = { include: dealCard } as const;
@@ -26,6 +28,7 @@ const pilotState = (p: { status: string; start: Date; end: Date }) => {
   const status = p.status === 'planned' && p.start <= d ? 'active' : p.status;
   return status === 'active' && p.end < d ? 'overdue' : status;
 };
+const TENDER_LABELS = { platform: 'Platforma', lot: 'Lot', announcedAt: "E'lon sanasi", deadline: 'Topshirish muddati', amount: 'Summa' } as const;
 const CLICKUP_LABEL: Record<ClickupStatus, string> = { open: 'Ochiq', in_progress: 'Jarayonda', closed: 'Yopildi' };
 // To'lov holati: rejadagi va muddati o'tgan — overdue
 const paymentState = (p: { status: string; due: Date }) => (p.status === 'planned' && p.due < today() ? 'overdue' : p.status);
@@ -139,9 +142,23 @@ export class ExecutionService implements OnApplicationBootstrap {
     });
   }
 
+  // FR-21: tender ma'lumotlari — faqat bitim Tender bosqichida bo'lganda
+  async updateTender(id: string, dto: UpdateTenderInput, actor: string) {
+    return this.prisma.$transaction(async (tx) => {
+      const t = await tx.tender.findUniqueOrThrow({ where: { id }, include: { deal: { select: { stage: true } } } });
+      if (t.deal.stage !== 'tender') throw new BadRequestException('Bitim «Tender» bosqichida emas');
+      const { deal: _deal, ...before } = t;
+      const changes = diffFields(before, dto, TENDER_LABELS, { amount: (v) => (v == null ? '—' : som(BigInt(String(v)))) });
+      const updated = await tx.tender.update({ where: { id }, data: dto, include: { stage: true } });
+      if (changes.length) await audit(tx, actor, 'tender', id, `Tender o'zgartirildi — ${changes.join('; ')}`, t.dealId);
+      return updated;
+    });
+  }
+
   async moveTender(id: string, dto: z.infer<typeof moveTenderSchema>, actor: string) {
     return this.prisma.$transaction(async (tx) => {
-      const t = await tx.tender.findUniqueOrThrow({ where: { id }, include: { stage: true } });
+      const t = await tx.tender.findUniqueOrThrow({ where: { id }, include: { stage: true, deal: { select: { stage: true } } } });
+      if (t.deal.stage !== 'tender') throw new BadRequestException('Bitim «Tender» bosqichida emas');
       const to = await tx.tenderStage.findUnique({ where: { id: dto.toStageId } });
       if (!to) throw new BadRequestException('Tender bosqichi topilmadi');
       if (to.id === t.stageId) throw new BadRequestException('Tender allaqachon shu bosqichda');
@@ -173,7 +190,7 @@ export class ExecutionService implements OnApplicationBootstrap {
         contract: q.ownerId ? { deal: { ownerId: q.ownerId } } : undefined,
       },
       include: {
-        contract: { select: { id: true, number: true, amount: true, deal: dealRef } },
+        contract: { select: { id: true, number: true, amount: true, yearNo: true, draft: true, deal: dealRef } },
         confirmedBy: { select: { id: true, fullName: true } },
       },
       orderBy: { due: 'asc' },
@@ -181,13 +198,38 @@ export class ExecutionService implements OnApplicationBootstrap {
     return rows.map((p) => ({ ...p, state: paymentState(p) })).filter((p) => !q.status || p.state === q.status);
   }
 
-  async markReceived(id: string, dto: z.infer<typeof markReceivedSchema>, actor: string) {
+  // ---------- Shartnoma fayli (FR-24) ----------
+  async setContractFile(id: string, file: UploadedFileData, actor: string) {
+    const c = await this.prisma.contract.findUniqueOrThrow({ where: { id } });
+    const stored = await storeUpload('contracts', file);
+    return this.prisma.$transaction(async (tx) => {
+      const updated = await tx.contract.update({ where: { id }, data: { file: stored.url, fileName: stored.name } });
+      await audit(tx, actor, 'contract', id, `Shartnoma ${c.number}: ${c.file ? 'fayl almashtirildi' : 'fayl biriktirildi'} — ${stored.name}`, c.dealId);
+      return updated;
+    });
+  }
+
+  // FR-25: muddat qo'lda — faqat hali «keldi» deb belgilanmagan to'lov (overdue ham bazada planned)
+  async setPaymentDue(id: string, due: Date, actor: string) {
     return this.prisma.$transaction(async (tx) => {
       const p = await tx.payment.findUniqueOrThrow({ where: { id }, include: { contract: true } });
-      if (p.status !== 'planned' && p.status !== 'overdue') throw new BadRequestException('To‘lov allaqachon belgilangan');
-      const updated = await tx.payment.update({ where: { id }, data: { paidAmount: dto.paidAmount, paidAt: dto.paidAt, status: 'awaiting_confirm' } });
-      await audit(tx, actor, 'payment', id, `To'lov «kutilmoqda tasdiq» deb belgilandi (${som(dto.paidAmount)})`, p.contract.dealId);
+      if (p.status !== 'planned') throw new BadRequestException('Belgilangan yoki tasdiqlangan to‘lov muddatini o‘zgartirib bo‘lmaydi');
+      if (ymd(p.due) === ymd(due)) throw new BadRequestException('Muddat o‘zgarmadi');
+      const updated = await tx.payment.update({ where: { id }, data: { due } });
+      await audit(tx, actor, 'payment', id, `To'lov muddati (${p.contract.number}): ${ymd(p.due)} → ${ymd(due)}`, p.contract.dealId);
       return updated;
+    });
+  }
+
+  // FR-26: Sales «keldi» deydi → Finance tasdiqlaydi. Holat sharti bilan yangilanadi — parallel so'rov ikki marta o'tmaydi
+  async markReceived(id: string, dto: z.infer<typeof markReceivedSchema>, actor: string) {
+    if (dto.paidAt > today()) throw new BadRequestException('To‘lov sanasi kelajakda bo‘lmasin');
+    return this.prisma.$transaction(async (tx) => {
+      const p = await tx.payment.findUniqueOrThrow({ where: { id }, include: { contract: true } });
+      const { count } = await tx.payment.updateMany({ where: { id, status: 'planned' }, data: { paidAmount: dto.paidAmount, paidAt: dto.paidAt, status: 'awaiting_confirm' } });
+      if (count !== 1) throw new BadRequestException('To‘lov allaqachon belgilangan');
+      await audit(tx, actor, 'payment', id, `To'lov «kutilmoqda tasdiq» deb belgilandi (${som(dto.paidAmount)})`, p.contract.dealId);
+      return tx.payment.findUniqueOrThrow({ where: { id } });
     });
   }
 
@@ -195,9 +237,10 @@ export class ExecutionService implements OnApplicationBootstrap {
   async confirmPayment(id: string, actor: string) {
     return this.prisma.$transaction(async (tx) => {
       const p = await tx.payment.findUniqueOrThrow({ where: { id }, include: { contract: { include: { deal: true } } } });
-      if (p.status !== 'awaiting_confirm') throw new BadRequestException('Faqat «tasdiq kutilmoqda» holatidagi to‘lov tasdiqlanadi');
+      const { count } = await tx.payment.updateMany({ where: { id, status: 'awaiting_confirm' }, data: { status: 'paid', confirmedById: actor } });
+      if (count !== 1) throw new BadRequestException('Faqat «tasdiq kutilmoqda» holatidagi to‘lov tasdiqlanadi');
       const deal = p.contract.deal;
-      const payment = await tx.payment.update({ where: { id }, data: { status: 'paid', confirmedById: actor } });
+      const payment = await tx.payment.findUniqueOrThrow({ where: { id } });
       await audit(tx, actor, 'payment', id, "To'lov Finance tomonidan tasdiqlandi", deal.id);
 
       const activate = (p.type === 'advance' && deal.stage === 'contract') || (p.type === 'support' && deal.stage === 'renewal');

@@ -7,7 +7,7 @@ import { BadRequestException } from '@nestjs/common';
 // Ochiq statik manzil yo'q — fayl faqat GET /api/files/<tur>/<nom> orqali, login va ruxsat bilan (src/files)
 export const UPLOADS_DIR = join(process.cwd(), 'uploads');
 
-export const FILE_KINDS = ['employees', 'events', 'reports', 'expenses'] as const;
+export const FILE_KINDS = ['employees', 'events', 'reports', 'expenses', 'contracts'] as const;
 export type FileKind = (typeof FILE_KINDS)[number];
 
 // Diskdagi nom: tasodifiy UUID + kengaytma (yo'l bilan chalkashtirib bo'lmaydi)

@@ -967,7 +967,9 @@ model Contract {
   parentId String?
   parent   Contract?  @relation("ContractRenewal", fields: [parentId], references: [id])
   renewals Contract[] @relation("ContractRenewal")
+  // Shartnoma fayli: /uploads/contracts/<uuid>.<ext> — faqat POST /sales/contracts/:id/file orqali
   file     String?
+  fileName String?
   draft    Boolean    @default(false)
   payments Payment[]
 }

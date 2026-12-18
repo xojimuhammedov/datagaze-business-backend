@@ -242,6 +242,12 @@ export class ExecutionController {
     return (await this.exec.listTenders()).map((t) => ({ ...t, canEdit: dealActions(a, t.deal).canEdit }));
   }
 
+  @Patch('tenders/:id')
+  async updateTender(@Param('id', { schema: idParam }) id: string, @Body({ schema: S.updateTenderSchema }) body: S.UpdateTenderInput, @A() a: ActorAccess) {
+    requireDealEditor(a, await this.scope.tender(id));
+    return this.exec.updateTender(id, body, a.id);
+  }
+
   @Post('tenders/:id/stage')
   async moveTender(@Param('id', { schema: idParam }) id: string, @Body({ schema: S.moveTenderSchema }) body: z.infer<typeof S.moveTenderSchema>, @A() a: ActorAccess) {
     requireDealEditor(a, await this.scope.tender(id));
@@ -254,12 +260,27 @@ export class ExecutionController {
     return (await this.exec.listContracts()).map((c) => ({ ...c, canEdit: dealActions(a, c.deal).canEdit }));
   }
 
+  // Shartnoma fayli: multipart/form-data, maydon "file" (PDF, rasm, DOCX, XLSX; 25 MB gacha)
+  @Post('contracts/:id/file')
+  @UseInterceptors(FileInterceptor('file', docUpload))
+  async contractFile(@Param('id', { schema: idParam }) id: string, @UploadedFile() file: UploadedFileData | undefined, @A() a: ActorAccess) {
+    requireDealEditor(a, await this.scope.contract(id));
+    if (!file) throw new BadRequestException('Fayl yuborilmadi (maydon: file)');
+    return this.exec.setContractFile(id, file, a.id);
+  }
+
+  @Patch('payments/:id')
+  async paymentDue(@Param('id', { schema: idParam }) id: string, @Body({ schema: S.updatePaymentSchema }) body: z.infer<typeof S.updatePaymentSchema>, @A() a: ActorAccess) {
+    requireDealEditor(a, await this.scope.payment(id));
+    return this.exec.setPaymentDue(id, body.due, a.id);
+  }
+
   @Get('payments')
   async payments(@Query({ schema: S.paymentListQuery }) q: z.infer<typeof S.paymentListQuery>, @A() a: ActorAccess) {
     salesCan(a);
     return (await this.exec.listPayments(q)).map((p) => {
       const x = dealActions(a, p.contract.deal);
-      return { ...p, canMarkPaid: x.canMarkPaid, canConfirm: x.canConfirmPayment };
+      return { ...p, canEdit: x.canEdit, canMarkPaid: x.canMarkPaid, canConfirm: x.canConfirmPayment };
     });
   }
 
