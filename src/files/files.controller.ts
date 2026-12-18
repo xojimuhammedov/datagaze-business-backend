@@ -6,13 +6,14 @@ import { type ActorAccess, ActorAccessPipe } from '../common/access.js';
 import { Actor } from '../common/actor.js';
 import { FILE_KINDS, MIME_BY_EXT, STORED_NAME, UPLOADS_DIR } from '../common/uploads.js';
 import { EventsService } from '../hr/events.service.js';
+import { salesCan } from '../sales/sales-access.js';
 import { PrismaService } from '../prisma/prisma.service.js';
 
 const kindParam = z.enum(FILE_KINDS);
 const nameParam = z.string().regex(STORED_NAME, "Fayl nomi noto'g'ri");
 
 // Yuklangan fayllar: faqat login bilan va yozuvni ko'ra oladigan xodimga (spec sales-zanjir Q11).
-// Xodim rasmi — har qanday kirgan xodimga (ro'yxatlarda ko'rinadi)
+// Xodim rasmi — har qanday kirgan xodimga (ro'yxatlarda ko'rinadi); xarajat cheki — Sales darajasi bor xodimga
 @ApiTags('Fayllar')
 @Controller('files')
 export class FilesController {
@@ -54,9 +55,16 @@ export class FilesController {
       await this.events.assertEventVisible(f.eventId, a);
       return f.name;
     }
-    const f = await this.prisma.reportFile.findFirst({ where: { url }, select: { reportId: true, name: true } });
-    if (!f) throw missing();
-    await this.events.assertReportVisible(f.reportId, a);
-    return f.name;
+    if (kind === 'reports') {
+      const f = await this.prisma.reportFile.findFirst({ where: { url }, select: { reportId: true, name: true } });
+      if (!f) throw missing();
+      await this.events.assertReportVisible(f.reportId, a);
+      return f.name;
+    }
+    // Xarajat cheki: bitimni ko'ra oladigan har qanday Sales darajasi (Finance ham — spec Q6)
+    salesCan(a);
+    const x = await this.prisma.expense.findFirst({ where: { file: url }, select: { fileName: true } });
+    if (!x) throw missing();
+    return x.fileName;
   }
 }

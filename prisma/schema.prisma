@@ -898,7 +898,9 @@ model Expense {
   amount     BigInt
   at         DateTime        @db.Date
   comment    String?
+  // Chek/hujjat: /uploads/expenses/<uuid>.<ext> — faqat POST /sales/expenses/:id/file orqali yoziladi
   file       String?
+  fileName   String?
 }
 
 enum ClickupStatus {
@@ -908,13 +910,14 @@ enum ClickupStatus {
 }
 
 model ClickupTask {
-  id       String        @id @default(cuid())
-  pilotId  String
-  pilot    Pilot         @relation(fields: [pilotId], references: [id], onDelete: Cascade)
-  title    String
-  status   ClickupStatus @default(open)
-  url      String?
-  syncedAt DateTime      @default(now())
+  id          String        @id @default(cuid())
+  pilotId     String
+  pilot       Pilot         @relation(fields: [pilotId], references: [id], onDelete: Cascade)
+  title       String
+  description String?
+  status      ClickupStatus @default(open)
+  url         String?
+  syncedAt    DateTime      @default(now())
 }
 
 // =====================================================================

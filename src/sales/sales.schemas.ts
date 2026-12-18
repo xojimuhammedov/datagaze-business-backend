@@ -154,8 +154,7 @@ export const expenseSchema = z.object({
   categoryId: zId,
   amount: zMoney,
   at: zDate,
-  comment: z.string().optional(),
-  file: z.string().optional(),
+  comment: z.string().trim().optional(),
 });
 export type ExpenseInput = z.infer<typeof expenseSchema>;
 
@@ -170,7 +169,8 @@ export const pilotListQuery = z.object({
 });
 export const extendPilotSchema = z.object({ to: zDate, reason: zText });
 export const closePilotSchema = z.object({ outcome: z.enum(['accepted', 'rejected']), conclusion: zText });
-export const clickupSchema = z.object({ title: zText });
+export const clickupSchema = z.object({ title: zText, description: z.string().trim().optional() });
+export const clickupStatusSchema = z.object({ status: z.enum(['open', 'in_progress', 'closed']) });
 export const moveTenderSchema = z.object({ toStageId: zId, reason: z.string().trim().optional() });
 
 export const paymentListQuery = z.object({

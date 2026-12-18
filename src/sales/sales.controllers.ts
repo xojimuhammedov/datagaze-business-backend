@@ -1,8 +1,10 @@
-import { BadRequestException, Body, Controller, Delete, Get, Param, Patch, Post, Query } from '@nestjs/common';
+import { BadRequestException, Body, Controller, Delete, Get, Param, Patch, Post, Query, UploadedFile, UseInterceptors } from '@nestjs/common';
+import { FileInterceptor } from '@nestjs/platform-express';
 import { ApiTags } from '@nestjs/swagger';
 import { z } from 'zod';
 import { type ActorAccess, ActorAccessPipe, forbid } from '../common/access.js';
 import { Actor } from '../common/actor.js';
+import { docUpload, type UploadedFileData } from '../common/uploads.js';
 import { idParam } from '../common/zod.js';
 import { PrismaService } from '../prisma/prisma.service.js';
 import { DealsService } from './deals.service.js';
@@ -216,7 +218,22 @@ export class ExecutionController {
   @Post('pilots/:id/clickup')
   async clickup(@Param('id', { schema: idParam }) id: string, @Body({ schema: S.clickupSchema }) body: z.infer<typeof S.clickupSchema>, @A() a: ActorAccess) {
     requireDealEditor(a, await this.scope.pilot(id));
-    return this.exec.addClickup(id, body.title, a.id);
+    return this.exec.addClickup(id, body, a.id);
+  }
+
+  @Patch('clickup-tasks/:id')
+  async clickupStatus(@Param('id', { schema: idParam }) id: string, @Body({ schema: S.clickupStatusSchema }) body: z.infer<typeof S.clickupStatusSchema>, @A() a: ActorAccess) {
+    requireDealEditor(a, await this.scope.clickup(id));
+    return this.exec.setClickupStatus(id, body.status, a.id);
+  }
+
+  // Chek: multipart/form-data, maydon "file" (PDF, rasm, DOCX, XLSX; 25 MB gacha)
+  @Post('expenses/:id/file')
+  @UseInterceptors(FileInterceptor('file', docUpload))
+  async expenseFile(@Param('id', { schema: idParam }) id: string, @UploadedFile() file: UploadedFileData | undefined, @A() a: ActorAccess) {
+    requireDealEditor(a, await this.scope.expense(id));
+    if (!file) throw new BadRequestException('Fayl yuborilmadi (maydon: file)');
+    return this.exec.setExpenseFile(id, file, a.id);
   }
 
   @Get('tenders')

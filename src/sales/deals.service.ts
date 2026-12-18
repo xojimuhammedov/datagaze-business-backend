@@ -3,6 +3,7 @@ import { addDays, today, ymd } from '../common/dates.js';
 import type { Prisma } from '../generated/prisma/client.js';
 import type { DealStage } from '../generated/prisma/enums.js';
 import { PrismaService } from '../prisma/prisma.service.js';
+import { NOT_WORKING } from '../hr/employee-status.js';
 import { diffFields } from './audit.js';
 import { isStalled, PAID_PAYMENTS, revenueOf, sum } from './deal-metrics.js';
 import {
@@ -107,7 +108,14 @@ export class DealsService {
         history: { orderBy: [{ at: 'asc' }, { id: 'asc' }], include: { by: { select: { id: true, fullName: true } } } },
         transfers: { orderBy: { at: 'desc' }, include: { from: { select: { id: true, fullName: true } }, to: { select: { id: true, fullName: true } }, by: { select: { id: true, fullName: true } } } },
         activities: { orderBy: { at: 'desc' }, include: { contact: true, by: { select: { id: true, fullName: true } } } },
-        pilots: { orderBy: { start: 'asc' }, include: { support: { select: { id: true, fullName: true } }, extensions: { orderBy: { at: 'asc' } }, clickup: { orderBy: { syncedAt: 'desc' } } } },
+        pilots: {
+          orderBy: { createdAt: 'asc' },
+          include: {
+            support: { select: { id: true, fullName: true } },
+            extensions: { orderBy: { at: 'asc' }, include: { by: { select: { id: true, fullName: true } } } },
+            clickup: { orderBy: { syncedAt: 'desc' } },
+          },
+        },
         tender: { include: { stage: true, history: { orderBy: { at: 'asc' }, include: { from: true, to: true } } } },
         expenses: { orderBy: { at: 'desc' }, include: { category: true } },
         contracts: { orderBy: { yearNo: 'asc' }, include: { payments: { orderBy: { due: 'asc' } } } },
@@ -283,8 +291,11 @@ export class DealsService {
         await this.createActivity(tx, deal.id, { ...dto.activity!, type: 'meeting' }, actor);
         break;
       case 'pilot':
-        need(dto.pilot, "Test pilot uchun boshlanish, tugash, foydalanuvchilar soni va mas'ul support majburiy — `pilot` yuboring");
-        await this.createPilot(tx, deal.id, dto.pilot!, actor);
+        // Orqaga qaytib yana kelinsa — yopilmagan test davom etadi, yangisi ochilmaydi
+        if (deal.pilots.at(-1)?.status === 'finished' || !deal.pilots.length) {
+          need(dto.pilot, "Test pilot uchun boshlanish, tugash, foydalanuvchilar soni va mas'ul support majburiy — `pilot` yuboring");
+          await this.createPilot(tx, deal.id, dto.pilot!, actor);
+        }
         break;
       case 'purchase': {
         if (deal.stage === 'pilot') {
@@ -337,8 +348,14 @@ export class DealsService {
     return this.prisma.$transaction((tx) => this.createActivity(tx, dealId, dto, actor));
   }
 
+  // Qo'shimcha test (oldingisi yopilgan bo'lsa) — faqat Test pilot bosqichida
   addPilot(dealId: string, dto: PilotInput, actor: string) {
-    return this.prisma.$transaction((tx) => this.createPilot(tx, dealId, dto, actor));
+    return this.prisma.$transaction(async (tx) => {
+      const deal = await tx.deal.findUniqueOrThrow({ where: { id: dealId }, include: { pilots: { orderBy: { createdAt: 'asc' } } } });
+      if (deal.stage !== 'pilot') throw new BadRequestException('Test faqat «Test pilot» bosqichidagi bitimda ochiladi');
+      if (deal.pilots.some((p) => p.status !== 'finished')) throw new BadRequestException('Bu bitimda yopilmagan test bor');
+      return this.createPilot(tx, dealId, dto, actor);
+    });
   }
 
   async addTender(dealId: string, dto: TenderInput, actor: string) {
@@ -350,8 +367,13 @@ export class DealsService {
     return this.prisma.$transaction((tx) => this.createContract(tx, dealId, dto, actor));
   }
 
+  // FR-17, FR-23: test yoki tender xarajati — pilot/tender shu bitimniki bo'lishi shart
   addExpense(dealId: string, dto: ExpenseInput, actor: string) {
     return this.prisma.$transaction(async (tx) => {
+      if (dto.pilotId && dto.tenderId) throw new BadRequestException('Xarajat yoki testga, yoki tenderga tegishli bo‘ladi');
+      if (dto.pilotId && !(await tx.pilot.count({ where: { id: dto.pilotId, dealId } }))) throw new BadRequestException('Test bu bitimga tegishli emas');
+      if (dto.tenderId && !(await tx.tender.count({ where: { id: dto.tenderId, dealId } }))) throw new BadRequestException('Tender bu bitimga tegishli emas');
+      if (!(await tx.expenseCategory.count({ where: { id: dto.categoryId } }))) throw new BadRequestException('Xarajat toifasi topilmadi');
       const x = await tx.expense.create({ data: { dealId, ...dto }, include: { category: true } });
       await audit(tx, actor, 'expense', x.id, `Xarajat qo'shildi: ${som(dto.amount)} (${x.category.name})`, dealId);
       return x;
@@ -388,6 +410,9 @@ export class DealsService {
   }
 
   private async createPilot(tx: Tx, dealId: string, p: PilotInput, actor: string) {
+    // Spec Q7: mas'ul tex support — istalgan ishlayotgan xodim
+    const support = await tx.employee.findUnique({ where: { id: p.supportId }, select: { status: true } });
+    if (!support || NOT_WORKING.includes(support.status)) throw new BadRequestException("Mas'ul support ishlayotgan xodim bo'lishi kerak");
     const pilot = await tx.pilot.create({
       data: { dealId, start: p.start, end: p.end, users: p.users, supportId: p.supportId, status: p.start > today() ? 'planned' : 'active' },
     });

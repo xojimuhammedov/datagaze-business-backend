@@ -407,7 +407,8 @@ async function seedSales() {
       amount: BigInt(x.amount),
       at: day(x.at)!,
       comment: x.comment,
-      file: x.file,
+      // Mock'dagi fayl nomlari soxta — chek faqat yuklash orqali qo'shiladi
+      file: null,
     })),
   });
 

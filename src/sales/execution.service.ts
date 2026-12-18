@@ -1,6 +1,9 @@
-import { BadRequestException, Injectable } from '@nestjs/common';
+import { BadRequestException, Injectable, Logger, type OnApplicationBootstrap } from '@nestjs/common';
+import { Cron } from '@nestjs/schedule';
 import { z } from 'zod';
 import { addDays, today, ymd } from '../common/dates.js';
+import { storeUpload, type UploadedFileData } from '../common/uploads.js';
+import type { ClickupStatus } from '../generated/prisma/enums.js';
 import { PrismaService } from '../prisma/prisma.service.js';
 import { audit, dealCard } from './deals.service.js';
 import { som, STAGE_LABEL } from './sales.constants.js';
@@ -17,13 +20,32 @@ import type {
 const dealRef = { include: dealCard } as const;
 
 // Pilot holati: muddati o'tgan va natija kiritilmagan bo'lsa — overdue
-const pilotState = (p: { status: string; end: Date }) => (p.status === 'active' && p.end < today() ? 'overdue' : p.status);
+// Rejadagi test boshlanish kuni keldi — cron hali yetmagan bo'lsa ham faol ko'rsatiladi
+const pilotState = (p: { status: string; start: Date; end: Date }) => {
+  const d = today();
+  const status = p.status === 'planned' && p.start <= d ? 'active' : p.status;
+  return status === 'active' && p.end < d ? 'overdue' : status;
+};
+const CLICKUP_LABEL: Record<ClickupStatus, string> = { open: 'Ochiq', in_progress: 'Jarayonda', closed: 'Yopildi' };
 // To'lov holati: rejadagi va muddati o'tgan — overdue
 const paymentState = (p: { status: string; due: Date }) => (p.status === 'planned' && p.due < today() ? 'overdue' : p.status);
 
 @Injectable()
-export class ExecutionService {
+export class ExecutionService implements OnApplicationBootstrap {
+  private readonly log = new Logger(ExecutionService.name);
+
   constructor(private readonly prisma: PrismaService) {}
+
+  onApplicationBootstrap() {
+    void this.activatePilots().catch((err: unknown) => this.log.error(`Test holatlarini yangilab bo'lmadi: ${String(err)}`));
+  }
+
+  // Rejadagi test boshlanish kunida «Faol»ga o'tadi (06-tiket)
+  @Cron('10 0 * * *', { timeZone: 'Asia/Tashkent' })
+  async activatePilots() {
+    const { count } = await this.prisma.pilot.updateMany({ where: { status: 'planned', start: { lte: today() } }, data: { status: 'active' } });
+    return count;
+  }
 
   // ---------- Test pilotlar ----------
   async listPilots(q: z.infer<typeof pilotListQuery>) {
@@ -34,19 +56,25 @@ export class ExecutionService {
         support: { select: { id: true, fullName: true } },
         extensions: { orderBy: { at: 'asc' } },
         expenses: { select: { amount: true } },
-        _count: { select: { clickup: true } },
+        clickup: { select: { status: true } },
       },
       orderBy: { start: 'desc' },
     });
     return rows
-      .map(({ expenses, ...p }) => ({ ...p, state: pilotState(p), expenseTotal: expenses.reduce((s, x) => s + x.amount, 0n) }))
+      .map(({ expenses, clickup, ...p }) => ({
+        ...p,
+        state: pilotState(p),
+        expenseTotal: expenses.reduce((s, x) => s + x.amount, 0n),
+        tasks: { total: clickup.length, open: clickup.filter((t) => t.status !== 'closed').length },
+      }))
       .filter((p) => !q.state || p.state === q.state);
   }
 
   async extendPilot(id: string, dto: z.infer<typeof extendPilotSchema>, actor: string) {
     return this.prisma.$transaction(async (tx) => {
-      const p = await tx.pilot.findUniqueOrThrow({ where: { id } });
+      const p = await tx.pilot.findUniqueOrThrow({ where: { id }, include: { deal: { select: { stage: true } } } });
       if (p.status === 'finished') throw new BadRequestException('Yakunlangan testni uzaytirib bo‘lmaydi');
+      if (p.deal.stage !== 'pilot') throw new BadRequestException('Bitim «Test pilot» bosqichida emas');
       if (dto.to <= p.end) throw new BadRequestException('Yangi sana joriy tugash sanasidan keyin bo‘lishi kerak');
       const updated = await tx.pilot.update({
         where: { id },
@@ -62,19 +90,44 @@ export class ExecutionService {
     return this.prisma.$transaction(async (tx) => {
       const p = await tx.pilot.findUniqueOrThrow({ where: { id } });
       if (p.status === 'finished') throw new BadRequestException('Test allaqachon yopilgan');
+      if (pilotState(p) === 'planned') throw new BadRequestException('Test hali boshlanmagan — boshlanish sanasidan keyin yopiladi');
       const updated = await tx.pilot.update({ where: { id }, data: { status: 'finished', outcome: dto.outcome, conclusion: dto.conclusion } });
       await audit(tx, actor, 'pilot', id, `Test yopildi: ${dto.outcome === 'accepted' ? 'Oladi' : 'Olmaydi'}`, p.dealId);
       return updated;
     });
   }
 
-  async addClickup(id: string, title: string, actor: string) {
+  // FR-18. ClickUp API keyin ulanadi (spec Q9) — hozircha vazifa CRM'da, nomi TZ 7.1 bo'yicha: [Tashkilot] [Mahsulot] sarlavha
+  async addClickup(id: string, dto: { title: string; description?: string }, actor: string) {
     return this.prisma.$transaction(async (tx) => {
-      const p = await tx.pilot.findUniqueOrThrow({ where: { id } });
-      // ClickUp integratsiyasi keyin ulanadi — hozircha vazifa bazada yaratiladi
-      const task = await tx.clickupTask.create({ data: { pilotId: id, title } });
+      const p = await tx.pilot.findUniqueOrThrow({ where: { id }, include: { deal: { select: { organization: { select: { name: true } }, product: { select: { name: true } } } } } });
+      if (p.status === 'finished') throw new BadRequestException('Yopilgan testga vazifa qo‘shib bo‘lmaydi');
+      const title = `[${p.deal.organization.name}] [${p.deal.product.name}] ${dto.title}`;
+      const task = await tx.clickupTask.create({ data: { pilotId: id, title, description: dto.description || null } });
       await audit(tx, actor, 'clickup', task.id, `ClickUp vazifa yaratildi: ${title}`, p.dealId);
       return task;
+    });
+  }
+
+  // Spec Q9: holat qo'lda o'zgartiriladi (webhook ulanguncha)
+  async setClickupStatus(id: string, status: ClickupStatus, actor: string) {
+    return this.prisma.$transaction(async (tx) => {
+      const t = await tx.clickupTask.findUniqueOrThrow({ where: { id }, include: { pilot: { select: { dealId: true } } } });
+      if (t.status === status) throw new BadRequestException('Vazifa allaqachon shu holatda');
+      const updated = await tx.clickupTask.update({ where: { id }, data: { status, syncedAt: new Date() } });
+      await audit(tx, actor, 'clickup', id, `ClickUp vazifa holati: ${CLICKUP_LABEL[t.status]} → ${CLICKUP_LABEL[status]}`, t.pilot.dealId);
+      return updated;
+    });
+  }
+
+  // ---------- Xarajat cheki (FR-17) ----------
+  async setExpenseFile(id: string, file: UploadedFileData, actor: string) {
+    const x = await this.prisma.expense.findUniqueOrThrow({ where: { id } });
+    const stored = await storeUpload('expenses', file);
+    return this.prisma.$transaction(async (tx) => {
+      const updated = await tx.expense.update({ where: { id }, data: { file: stored.url, fileName: stored.name }, include: { category: true } });
+      await audit(tx, actor, 'expense', id, `Xarajatga ${x.file ? 'chek almashtirildi' : 'chek biriktirildi'}: ${stored.name}`, x.dealId);
+      return updated;
     });
   }
 
