@@ -235,11 +235,18 @@ export class ExecutionService implements OnApplicationBootstrap {
       const payment = await tx.payment.findUniqueOrThrow({ where: { id } });
       await audit(tx, actor, 'payment', id, "To'lov Finance tomonidan tasdiqlandi", deal.id);
 
+      // Yillik support tasdiqlandi — yangilanish qoralamasi faollashadi (FR-27): endi u joriy yil shartnomasi
+      const renewed = p.type === 'support' && p.contract.draft;
+      if (renewed) {
+        await tx.contract.update({ where: { id: p.contractId }, data: { draft: false } });
+        await audit(tx, null, 'contract', p.contractId, `${p.contract.yearNo}-yil shartnomasi ${p.contract.number} faollashdi (yillik support tasdiqlandi)`, deal.id);
+      }
       const activate = (p.type === 'advance' && deal.stage === 'contract') || (p.type === 'support' && deal.stage === 'renewal');
       if (activate) {
         const d = today();
         await tx.deal.update({ where: { id: deal.id }, data: { stage: 'active', status: 'won', stageChangedAt: d } });
-        await tx.dealStageHistory.create({ data: { dealId: deal.id, from: deal.stage, to: 'active', at: d, byId: null } });
+        const comment = renewed ? `${p.contract.yearNo}-yil faollashdi` : null;
+        await tx.dealStageHistory.create({ data: { dealId: deal.id, from: deal.stage, to: 'active', at: d, byId: null, comment } });
         await audit(tx, null, 'deal', deal.id, `Bosqich: ${STAGE_LABEL[deal.stage]} → ${STAGE_LABEL.active} (to'lov tasdig'i)`, deal.id);
       }
       return { payment, activated: activate };
