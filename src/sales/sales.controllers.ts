@@ -14,6 +14,7 @@ import { OrganizationsService } from './organizations.service.js';
 import { PanelService } from './panel.service.js';
 import { dealActions, dealOwnerFor, ownScope, panelScope, requireActivityWriter, requireDealEditor, requireDictEditor, requireSalesFlag, salesCan } from './sales-access.js';
 import { SalesScopeService } from './sales-scope.service.js';
+import { TenderStagesService } from './tender-stages.service.js';
 import * as S from './sales.schemas.js';
 
 // Har bir endpoint: actor (ActorAccessPipe) va uning Sales darajasi — ruxsatlar jadvali: src/sales/sales-access.ts
@@ -446,42 +447,76 @@ export class SalesDictionariesController {
   constructor(
     private readonly prisma: PrismaService,
     private readonly dicts: SalesDictionariesService,
+    private readonly stages: TenderStagesService,
   ) {}
 
-  // Faol lid manbalari, rad sabablari, mahsulotlar (+ xarajat kategoriyalari, tender bosqichlari)
+  // Faol lid manbalari, rad sabablari, mahsulotlar (+ barcha xarajat toifalari va tender bosqichlari, isActive bilan:
+  // tanlovda faqat faollari, mavjud yozuvda nomi ko'rinishi uchun faolsizlari ham)
   @Get()
   async all(@A() a: ActorAccess) {
     salesCan(a);
     const [active, expenseCategories, tenderStages] = await Promise.all([
       this.dicts.active(),
-      this.prisma.expenseCategory.findMany({ orderBy: { name: 'asc' } }),
+      this.prisma.expenseCategory.findMany({ orderBy: [{ sortOrder: 'asc' }, { name: 'asc' }] }),
       this.prisma.tenderStage.findMany({ orderBy: { order: 'asc' } }),
     ]);
     return { ...active, expenseCategories, tenderStages };
   }
 
-  // Tender bosqichlari — Sales admin; xarajat kategoriyalari — Finance ham (spec Q6). To'liq CRUD — 12-tiket
+  // --- Xarajat toifalari: Sales admin va Finance (spec Q6) ---
+  @Get('expense-categories')
+  expenseCategories(@Query({ schema: S.salesDictListQuery }) q: z.infer<typeof S.salesDictListQuery>, @A() a: ActorAccess) {
+    salesCan(a);
+    return this.dicts.list('expense-categories', q.active);
+  }
+
+  @Post('expense-categories')
+  createExpenseCategory(@Body({ schema: S.salesDictCreateSchema }) body: S.SalesDictCreate, @A() a: ActorAccess) {
+    requireDictEditor(a, 'expense');
+    return this.dicts.create('expense-categories', body);
+  }
+
+  @Patch('expense-categories/:id')
+  updateExpenseCategory(@Param('id', { schema: idParam }) id: string, @Body({ schema: S.salesDictUpdateSchema }) body: S.SalesDictUpdate, @A() a: ActorAccess) {
+    requireDictEditor(a, 'expense');
+    return this.dicts.update('expense-categories', id, body);
+  }
+
+  @Delete('expense-categories/:id')
+  removeExpenseCategory(@Param('id', { schema: idParam }) id: string, @A() a: ActorAccess) {
+    requireDictEditor(a, 'expense');
+    return this.dicts.remove('expense-categories', id);
+  }
+
+  // --- Tender bosqichlari: tartibli, faqat Sales admin (FR-22, FR-37) ---
+  @Get('tender-stages')
+  tenderStages(@A() a: ActorAccess) {
+    salesCan(a);
+    return this.stages.list();
+  }
+
   @Post('tender-stages')
-  createTenderStage(@Body({ schema: S.tenderStageSchema }) body: z.infer<typeof S.tenderStageSchema>, @A() a: ActorAccess) {
+  createTenderStage(@Body({ schema: S.tenderStageCreateSchema }) body: S.TenderStageCreate, @A() a: ActorAccess) {
     requireDictEditor(a, 'all');
-    return this.prisma.tenderStage.create({ data: body });
+    return this.stages.create(body);
   }
 
-  @Post(':kind')
-  create(@Param('kind', { schema: S.dictKind }) _kind: z.infer<typeof S.dictKind>, @Body({ schema: S.dictItemSchema }) body: { name: string }, @A() a: ActorAccess) {
-    requireDictEditor(a, 'expense');
-    return this.prisma.expenseCategory.create({ data: body });
+  @Patch('tender-stages/:id')
+  updateTenderStage(@Param('id', { schema: idParam }) id: string, @Body({ schema: S.tenderStageUpdateSchema }) body: S.TenderStageUpdate, @A() a: ActorAccess) {
+    requireDictEditor(a, 'all');
+    return this.stages.update(id, body);
   }
 
-  @Patch(':kind/:id')
-  update(@Param('kind', { schema: S.dictKind }) _kind: z.infer<typeof S.dictKind>, @Param('id', { schema: idParam }) id: string, @Body({ schema: S.dictItemSchema }) body: { name: string }, @A() a: ActorAccess) {
-    requireDictEditor(a, 'expense');
-    return this.prisma.expenseCategory.update({ where: { id }, data: body });
+  // Qo'shni bosqich bilan o'rin almashadi; javob — yangi tartibdagi ro'yxat
+  @Post('tender-stages/:id/move')
+  moveTenderStage(@Param('id', { schema: idParam }) id: string, @Body({ schema: S.tenderStageMoveSchema }) body: z.infer<typeof S.tenderStageMoveSchema>, @A() a: ActorAccess) {
+    requireDictEditor(a, 'all');
+    return this.stages.move(id, body.dir);
   }
 
-  @Delete(':kind/:id')
-  remove(@Param('kind', { schema: S.dictKind }) _kind: z.infer<typeof S.dictKind>, @Param('id', { schema: idParam }) id: string, @A() a: ActorAccess) {
-    requireDictEditor(a, 'expense');
-    return this.prisma.expenseCategory.delete({ where: { id } });
+  @Delete('tender-stages/:id')
+  removeTenderStage(@Param('id', { schema: idParam }) id: string, @A() a: ActorAccess) {
+    requireDictEditor(a, 'all');
+    return this.stages.remove(id);
   }
 }

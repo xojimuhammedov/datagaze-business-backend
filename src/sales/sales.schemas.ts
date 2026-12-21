@@ -199,11 +199,6 @@ export const auditQuery = z.object({
   limit: z.coerce.number().int().min(1).max(500).default(100),
 });
 
-// ---------- Spravochniklar ----------
-// Eski umumiy spravochnik yo'li — endi faqat xarajat kategoriyalari (keyingi bosqichda alohida endpointga o'tadi)
-export const dictKind = z.enum(['expense-categories']);
-export const dictItemSchema = z.object({ name: zText });
-
 // ---------- Sales spravochniklari: lid manbalari, rad sabablari, mahsulotlar ----------
 const dictName = z
   .string({ error: 'Nomini kiriting' })
@@ -243,4 +238,9 @@ export const productUpdateSchema = productBase.partial();
 export type ProductCreate = z.infer<typeof productCreateSchema>;
 export type ProductUpdate = z.infer<typeof productUpdateSchema>;
 
-export const tenderStageSchema = z.object({ name: zText, order: z.number().int().positive() });
+// Tender bosqichlari (FR-37): tartib serverda — yangi bosqich oxiriga, surish /move bilan
+export const tenderStageCreateSchema = z.object({ name: dictName, isActive: dictIsActive.optional() });
+export const tenderStageUpdateSchema = z.object({ name: dictName.optional(), isActive: dictIsActive.optional() });
+export const tenderStageMoveSchema = z.object({ dir: z.enum(['up', 'down'], { error: "Yo'nalish — up yoki down" }) });
+export type TenderStageCreate = z.infer<typeof tenderStageCreateSchema>;
+export type TenderStageUpdate = z.infer<typeof tenderStageUpdateSchema>;

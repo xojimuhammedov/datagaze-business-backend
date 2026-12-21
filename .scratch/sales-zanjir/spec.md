@@ -19,7 +19,7 @@ Backendda Sales API'ning katta qismi bor: bosqich o'tishlari va kirish shartlari
 
 | # | Qaror |
 |---|---|
-| Q1 | Ish tartibi: avval server ruxsatlari, keyin ekranlar TZ'ning 3 bosqichi bo'yicha (MVP → pul va nazorat → rahbar ko'rinishi). Oxirida mock va ko'prik o'chiriladi. |
+| Q1 | Ish tartibi: avval server ruxsatlari, keyin ekranlar TZ'ning 3 bosqichi bo'yicha (MVP → pul va nazorat → rahbar ko'rinishi). Oxirida ko'prik o'chiriladi. **2026-12-21 o'zgardi:** mock ma'lumot o'chirilmaydi — bitta alohida faylda (`shared/mock/sales.ts`) qoladi, seed va demo shundan foydalanadi (12-tiket). |
 | Q2 | Ruxsatlar TZ 2-bo'lim jadvali bo'yicha va frontenddagi `SALES_LEVELS` (rep, manager, finance, admin) bilan bir xil. Backend ham shu jadvalni tekshiradi; javoblarda amal belgilari bo'ladi (`canEdit`, `canMoveStage`…), HR'dagidek frontendda qoida nusxasi bo'lmaydi. |
 | Q3 | Sales xodimi barcha bitimlarni ko'radi, lekin faqat o'zi mas'ul bo'lganlarini o'zgartiradi (TZ). "Bugungi ishlar", panel va hisobotlarda — faqat o'z ko'rsatkichlari. |
 | Q4 | **Sales rahbari** — ko'radi, mas'ulni almashtiradi, izoh qoldiradi (faoliyat turi `note`). Ma'lumot kiritmaydi. |

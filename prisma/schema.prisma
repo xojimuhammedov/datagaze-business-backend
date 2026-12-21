@@ -675,15 +675,20 @@ model LostReason {
 }
 
 model ExpenseCategory {
-  id       String    @id @default(cuid())
-  name     String    @unique
-  expenses Expense[]
+  id        String    @id @default(cuid())
+  name      String    @unique
+  // Faolsiz toifa yangi xarajat formasida ko'rinmaydi; ishlatilganini o'chirib bo'lmaydi (FR-37)
+  isActive  Boolean   @default(true)
+  sortOrder Int       @default(0)
+  expenses  Expense[]
 }
 
 model TenderStage {
   id          String              @id @default(cuid())
   name        String
   order       Int                 @unique
+  // Faolsiz bosqich tanlovda ko'rinmaydi; mavjud tenderlarda nomi saqlanadi (FR-37)
+  isActive    Boolean             @default(true)
   tenders     Tender[]
   changesFrom TenderStageChange[] @relation("TenderStageFrom")
   changesTo   TenderStageChange[] @relation("TenderStageTo")

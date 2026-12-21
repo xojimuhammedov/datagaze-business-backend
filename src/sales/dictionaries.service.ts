@@ -3,7 +3,7 @@ import { Prisma } from '../generated/prisma/client.js';
 import { PrismaService } from '../prisma/prisma.service.js';
 import type { ProductCreate, ProductUpdate, SalesDictCreate, SalesDictUpdate } from './sales.schemas.js';
 
-export type SalesDictKind = 'lead-sources' | 'lost-reasons' | 'products';
+export type SalesDictKind = 'lead-sources' | 'lost-reasons' | 'products' | 'expense-categories';
 
 // Har bir spravochnik uchun xabarlar va uni ishlatayotgan yozuvlar soni
 interface DictMeta {
@@ -30,11 +30,16 @@ export const SALES_DICT_META: Record<SalesDictKind, DictMeta> = {
     duplicate: 'Bunday nomli mahsulot allaqachon bor',
     inUse: (n) => `Bu mahsulot ${n} ta bitimda ishlatilmoqda — ${KEEP}`,
   },
+  'expense-categories': {
+    notFound: 'Xarajat toifasi topilmadi',
+    duplicate: 'Bunday nomli xarajat toifasi allaqachon bor',
+    inUse: (n) => `Bu toifa ${n} ta xarajatda ishlatilmoqda — ${KEEP}`,
+  },
 };
 
 const ORDER = [{ sortOrder: 'asc' as const }, { name: 'asc' as const }];
 
-// Uchala jadval uchun umumiy amallar (Prisma delegate'lari bir xil shaklda)
+// Shu jadvallar uchun umumiy amallar (Prisma delegate'lari bir xil shaklda)
 interface Delegate {
   findMany(a: object): Promise<unknown[]>;
   findUnique(a: object): Promise<{ id: string } | null>;
@@ -44,14 +49,20 @@ interface Delegate {
   delete(a: object): Promise<unknown>;
 }
 
-// Sales → Sozlamalar → Spravochniklar: lid manbalari, rad sabablari, mahsulotlar.
+// Sales → Sozlamalar → Spravochniklar: lid manbalari, rad sabablari, mahsulotlar, xarajat toifalari.
+// Tender bosqichlari tartibli — TenderStagesService.
 // Javoblar o'ramsiz: ro'yxat — massiv, yaratish/yangilash — obyekt, o'chirish — { id }.
 @Injectable()
 export class SalesDictionariesService {
   constructor(private readonly prisma: PrismaService) {}
 
   private delegate(kind: SalesDictKind): Delegate {
-    const d = { 'lead-sources': this.prisma.leadSource, 'lost-reasons': this.prisma.lostReason, products: this.prisma.product }[kind];
+    const d = {
+      'lead-sources': this.prisma.leadSource,
+      'lost-reasons': this.prisma.lostReason,
+      products: this.prisma.product,
+      'expense-categories': this.prisma.expenseCategory,
+    }[kind];
     return d as unknown as Delegate;
   }
 
@@ -59,6 +70,7 @@ export class SalesDictionariesService {
   private usage(kind: SalesDictKind, id: string): Promise<number> {
     if (kind === 'lead-sources') return this.prisma.organization.count({ where: { sourceId: id } });
     if (kind === 'lost-reasons') return this.prisma.deal.count({ where: { lostReasonId: id } });
+    if (kind === 'expense-categories') return this.prisma.expense.count({ where: { categoryId: id } });
     return this.prisma.deal.count({ where: { productId: id } });
   }
 

@@ -27,7 +27,6 @@ const ts = (s: string) => new Date(`${s.replace(' ', 'T')}:00+05:00`);
 const big = (n?: number | null) => (n == null ? null : BigInt(n));
 
 // Xodim ID'lari UUID: mock ID (e1, e7…) → har seed'da yangi tasodifiy UUID.
-// Frontenddagi Sales mock'lari xodimlarga email orqali bog'lanadi (datagaze-business: pages/sales/helpers/salesStaff.ts).
 const EMP = new Map<string, string>((H.employees as any[]).map((e) => [e.id, randomUUID()]));
 function eid(mockId: string): string;
 function eid(mockId: string | null | undefined): string | null;
@@ -291,7 +290,7 @@ async function seedSales() {
   });
   await prisma.leadSource.createMany({ data: S.leadSources.map((s: any, i: number) => ({ id: s.id, name: s.name, sortOrder: i })) });
   await prisma.lostReason.createMany({ data: S.lostReasons.map((r: any, i: number) => ({ id: r.id, name: r.name, sortOrder: i })) });
-  await prisma.expenseCategory.createMany({ data: S.expenseCategories });
+  await prisma.expenseCategory.createMany({ data: (S.expenseCategories as any[]).map((c, i) => ({ ...c, sortOrder: i })) });
   await prisma.tenderStage.createMany({ data: S.tenderStages });
 
   await prisma.organization.createMany({

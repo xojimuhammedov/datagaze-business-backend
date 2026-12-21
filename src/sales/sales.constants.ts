@@ -1,6 +1,6 @@
 import type { DealStage } from '../generated/prisma/enums.js';
 
-// TZ 3-bo'lim — frontend ../datagaze-business/src/shared/mock/sales.ts bilan bir xil
+// TZ 3-bo'lim — frontend ../datagaze-business/src/pages/sales/constants/sales.constants.ts bilan bir xil
 export const STAGE_ORDER: DealStage[] = ['lead', 'contact', 'presentation', 'pilot', 'purchase', 'tender', 'contract', 'active', 'renewal'];
 export const OPEN_STAGES: DealStage[] = ['lead', 'contact', 'presentation', 'pilot', 'purchase', 'tender', 'contract'];
 export const AUTO_STAGES: DealStage[] = ['active', 'renewal'];
