@@ -52,4 +52,6 @@ Spec: `../spec.md` (Q1); TZ FR-37, FR-39
   - e2e 21 fayl, shu jumladan yangi `test/sales-dict-admin.e2e-spec.ts`.
   - Brauzerda: "/", `/hr`, `/sales`, noma'lum yo'l, `/hr/roles` (Sales xodimi); admin — tender bosqichi qo'shish, surish, o'chirish, audit; Finance — faqat xarajat toifalari; Hisobotlar xabari.
 - **Push qilinganda:** umumiy serverda `npm run db:deploy` (migratsiya `sales_dict_active`).
-- **Ochiq:** demo rejim fixture'lari yangi endpointlar uchun qayta yozilishi kerak (`scripts/record-demo.mjs`).
+- **Bajarilmagan mezon — `npm run dev:demo`.** Demo fixture'larida yangi endpointlar yo'q: `/sales/today`, `/sales/dashboard/*`, `/sales/dictionaries/{tender-stages,expense-categories}`, `/sales/audit`. Bugungi ishlar, Panel va admin kartalari demo'da "ma'lumot yo'q" ko'rsatadi, toki `scripts/record-demo.mjs` bilan qayta yozilmaguncha.
+  - Fixture'larda `isActive` maydoni ham yo'q. Shuning uchun tanlovlar `isActive !== false` bilan filtrlaydi (frontend 2055e13).
+  - Qayta yozish foydalanuvchi bilan kelishiladi.
