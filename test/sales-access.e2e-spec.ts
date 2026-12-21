@@ -106,8 +106,10 @@ describe('Sales ruxsatlari (e2e)', () => {
     expect(d.body.canEdit).toBe(false);
     await http().get(`/api/sales/deals/${otabekDeal}/activities`).set(as('gulnora')).expect(403);
     const today = await http().get(`/api/sales/today?ownerId=${emp('otabek')}`).set(as('nilufar')).expect(200);
-    const owners = [...today.body.nextSteps.map((x: { deal: { ownerId: string } }) => x.deal.ownerId), ...today.body.recontact.map((x: { ownerId: string }) => x.ownerId)];
+    const owners = [...today.body.items, ...today.body.stalled].map((x: { deal: { owner: { id: string } } }) => x.deal.owner.id);
     expect(owners.every((o) => o === emp('nilufar'))).toBe(true);
+    // Finance'da Bugungi ishlar sahifasi yo'q — faoliyatlardagi keyingi qadamlar ham unga berilmaydi (spec Q6)
+    await http().get('/api/sales/today').set(as('gulnora')).expect(403);
   });
 
   it("mas'ullar ro'yxati va spravochniklar", async () => {

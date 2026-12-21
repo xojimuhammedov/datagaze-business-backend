@@ -1,11 +1,12 @@
 import { BadRequestException, Injectable, Logger, type OnApplicationBootstrap } from '@nestjs/common';
 import { Cron } from '@nestjs/schedule';
 import { z } from 'zod';
-import { addDays, today, ymd } from '../common/dates.js';
+import { today, ymd } from '../common/dates.js';
 import { storeUpload, type UploadedFileData } from '../common/uploads.js';
 import type { ClickupStatus } from '../generated/prisma/enums.js';
 import { PrismaService } from '../prisma/prisma.service.js';
 import { diffFields } from './audit.js';
+import { paymentState, pilotState } from './deal-metrics.js';
 import { audit, dealCard } from './deals.service.js';
 import { som, STAGE_LABEL } from './sales.constants.js';
 import type {
@@ -21,17 +22,8 @@ import type {
 
 const dealRef = { include: dealCard } as const;
 
-// Pilot holati: muddati o'tgan va natija kiritilmagan bo'lsa — overdue
-// Rejadagi test boshlanish kuni keldi — cron hali yetmagan bo'lsa ham faol ko'rsatiladi
-const pilotState = (p: { status: string; start: Date; end: Date }) => {
-  const d = today();
-  const status = p.status === 'planned' && p.start <= d ? 'active' : p.status;
-  return status === 'active' && p.end < d ? 'overdue' : status;
-};
 const TENDER_LABELS = { platform: 'Platforma', lot: 'Lot', announcedAt: "E'lon sanasi", deadline: 'Topshirish muddati', amount: 'Summa' } as const;
 const CLICKUP_LABEL: Record<ClickupStatus, string> = { open: 'Ochiq', in_progress: 'Jarayonda', closed: 'Yopildi' };
-// To'lov holati: rejadagi va muddati o'tgan — overdue
-const paymentState = (p: { status: string; due: Date }) => (p.status === 'planned' && p.due < today() ? 'overdue' : p.status);
 
 @Injectable()
 export class ExecutionService implements OnApplicationBootstrap {
@@ -265,39 +257,6 @@ export class ExecutionService implements OnApplicationBootstrap {
   }
 
   // ---------- Bugungi ishlar ----------
-  async todayTasks(ownerId?: string) {
-    const d = today();
-    const ownerWhere = ownerId ? { ownerId } : {};
-    const [deals, recontact, pilots, payments] = await Promise.all([
-      this.prisma.deal.findMany({
-        where: { ...ownerWhere, status: { in: ['open', 'won'] } },
-        include: { ...dealCard, activities: { orderBy: { at: 'desc' }, take: 1 } },
-      }),
-      this.prisma.deal.findMany({ where: { ...ownerWhere, status: 'lost', recontactDate: { lte: d } }, include: dealCard }),
-      this.prisma.pilot.findMany({
-        where: { status: 'active', end: { lte: addDays(d, 3) }, deal: ownerWhere },
-        include: { deal: dealRef, support: { select: { id: true, fullName: true } } },
-        orderBy: { end: 'asc' },
-      }),
-      this.prisma.payment.findMany({
-        where: { status: { in: ['planned', 'overdue'] }, due: { lte: addDays(d, 7) }, contract: { deal: ownerWhere } },
-        include: { contract: { select: { number: true, deal: dealRef } } },
-        orderBy: { due: 'asc' },
-      }),
-    ]);
-    const nextSteps = deals
-      .map(({ activities, ...deal }) => ({ deal, activity: activities[0] }))
-      .filter((x) => x.activity?.nextStepDate && x.activity.nextStepDate <= d)
-      .sort((a, b) => a.activity.nextStepDate!.getTime() - b.activity.nextStepDate!.getTime());
-    return {
-      date: ymd(d),
-      nextSteps,
-      recontact,
-      pilots: pilots.map((p) => ({ ...p, state: pilotState(p) })),
-      payments: payments.map((p) => ({ ...p, state: paymentState(p) })),
-    };
-  }
-
   // ---------- Hisobot / dashboard ----------
   async summary(ownerId?: string) {
     const ownerWhere = ownerId ? { ownerId } : {};

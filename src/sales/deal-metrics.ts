@@ -1,4 +1,5 @@
 // Bitim ko'rsatkichlari (TZ 4-bo'lim) — bitimlar, tashkilotlar, panel va hisobotlarda bir xil hisob.
+import { today } from '../common/dates.js';
 
 // Tushum — faqat Finance tasdiqlagan to'lovlar (FR-26). Prisma include/select qismi
 export const PAID_PAYMENTS = { contracts: { select: { payments: { where: { status: 'paid' }, select: { paidAmount: true } } } } } as const;
@@ -27,3 +28,13 @@ export function isStalled(d: { status: string; stageChangedAt: Date; lastActivit
   if (d.status !== 'open') return false;
   return (today.getTime() - lastTouch(d).getTime()) / DAY > STALLED_DAYS;
 }
+
+// Pilot holati: muddati o'tgan va natija kiritilmagan bo'lsa — overdue
+// Rejadagi test boshlanish kuni keldi — cron hali yetmagan bo'lsa ham faol ko'rsatiladi
+export function pilotState(p: { status: string; start: Date; end: Date }, day: Date = today()) {
+  const status = p.status === 'planned' && p.start <= day ? 'active' : p.status;
+  return status === 'active' && p.end < day ? 'overdue' : status;
+}
+
+// To'lov holati: rejadagi va muddati o'tgan — overdue
+export const paymentState = (p: { status: string; due: Date }, day: Date = today()) => (p.status === 'planned' && p.due < day ? 'overdue' : p.status);

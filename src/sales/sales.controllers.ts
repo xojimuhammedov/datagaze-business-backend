@@ -11,7 +11,8 @@ import { DealsService } from './deals.service.js';
 import { SalesDictionariesService } from './dictionaries.service.js';
 import { ExecutionService } from './execution.service.js';
 import { OrganizationsService } from './organizations.service.js';
-import { dealActions, dealOwnerFor, ownScope, requireActivityWriter, requireDealEditor, requireDictEditor, requireSalesFlag, salesCan } from './sales-access.js';
+import { PanelService } from './panel.service.js';
+import { dealActions, dealOwnerFor, ownScope, panelScope, requireActivityWriter, requireDealEditor, requireDictEditor, requireSalesFlag, salesCan } from './sales-access.js';
 import { SalesScopeService } from './sales-scope.service.js';
 import * as S from './sales.schemas.js';
 
@@ -302,15 +303,56 @@ export class ExecutionController {
     return this.exec.listAudit(q);
   }
 
-  // Sales xodimi — faqat o'z ishlari (so'ralgan ownerId e'tiborsiz)
-  @Get('today')
-  today(@Query({ schema: S.ownerQuery }) q: z.infer<typeof S.ownerQuery>, @A() a: ActorAccess) {
-    return this.exec.todayTasks(ownScope(a, q.ownerId));
-  }
-
   @Get('reports/summary')
   summary(@Query({ schema: S.ownerQuery }) q: z.infer<typeof S.ownerQuery>, @A() a: ActorAccess) {
     return this.exec.summary(ownScope(a, q.ownerId));
+  }
+}
+
+// ---------- Bugungi ishlar va Sotuv paneli ----------
+// Sales xodimi — faqat o'zi (so'ralgan ownerId e'tiborsiz), rahbar va admin — hammasi, Finance — 403.
+// Javobdagi scope: 'own' — frontend xodim filtrini ko'rsatmaydi.
+@ApiTags('Sales · Panel')
+@Controller('sales')
+export class PanelController {
+  constructor(private readonly panel: PanelService) {}
+
+  // FR-01…FR-03: bugungi va muddati o'tgan ishlar (14 kun oldinga), qotib qolgan bitimlar
+  @Get('today')
+  async today(@Query({ schema: S.ownerQuery }) q: z.infer<typeof S.ownerQuery>, @A() a: ActorAccess) {
+    const { ownerId, scope } = panelScope(a, q.ownerId);
+    const res = await this.panel.today(ownerId, { nextSteps: salesCan(a).seeActivity });
+    // «Bajarildi» tugmasi — faoliyat yoza oladigan bitimlarda
+    const items = res.items.map((it) => ({ ...it, canAddActivity: dealActions(a, { ownerId: it.deal.owner.id }).canAddActivity }));
+    return { scope, ...res, items };
+  }
+
+  // FR-28: davr tushumi (oldingi davr bilan), testdagi tashkilotlar, test xarajati, konversiya
+  @Get('dashboard/kpi')
+  async kpi(@Query({ schema: S.panelPeriodQuery }) q: z.infer<typeof S.panelPeriodQuery>, @A() a: ActorAccess) {
+    const { ownerId, scope } = panelScope(a, q.ownerId);
+    return { scope, ...(await this.panel.kpi({ ownerId, productId: q.productId }, q)) };
+  }
+
+  // FR-29: voronka — bosqich bo'yicha soni va kutilgan summa
+  @Get('dashboard/funnel')
+  async funnel(@Query({ schema: S.panelQuery }) q: z.infer<typeof S.panelQuery>, @A() a: ActorAccess) {
+    const { ownerId } = panelScope(a, q.ownerId);
+    return this.panel.funnel({ ownerId, productId: q.productId });
+  }
+
+  // FR-30: mahsulotlar kesimi
+  @Get('dashboard/products')
+  async products(@Query({ schema: S.panelPeriodQuery }) q: z.infer<typeof S.panelPeriodQuery>, @A() a: ActorAccess) {
+    const { ownerId } = panelScope(a, q.ownerId);
+    return this.panel.products({ ownerId, productId: q.productId }, q);
+  }
+
+  // FR-31: xavflar
+  @Get('dashboard/risks')
+  async risks(@Query({ schema: S.panelQuery }) q: z.infer<typeof S.panelQuery>, @A() a: ActorAccess) {
+    const { ownerId } = panelScope(a, q.ownerId);
+    return this.panel.risks({ ownerId, productId: q.productId });
   }
 }
 

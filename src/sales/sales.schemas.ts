@@ -188,6 +188,11 @@ export const markReceivedSchema = z.object({ paidAmount: zMoney, paidAt: zDate }
 export const updatePaymentSchema = z.object({ due: zDate });
 
 export const ownerQuery = z.object({ ownerId: zEmpId.optional() });
+// Sotuv paneli (FR-32): mahsulot, xodim; davr — from/to (oy, chorak, yil frontendda sanaga aylanadi)
+export const panelQuery = z.object({ ownerId: zEmpId.optional(), productId: zId.optional() });
+export const panelPeriodQuery = panelQuery
+  .extend({ from: zDate, to: zDate })
+  .refine((q) => q.to >= q.from, { message: "Davr oxiri boshidan oldin bo'lmasin", path: ['to'] });
 export const auditQuery = z.object({
   dealId: zId.optional(),
   entity: z.string().optional(),

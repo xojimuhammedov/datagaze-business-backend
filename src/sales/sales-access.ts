@@ -68,6 +68,14 @@ export function requireSalesFlag(a: ActorAccess, key: 'org' | 'deleteOrg' | 'tra
 // Bugungi ishlar, panel, hisobotlar: Sales xodimi — faqat o'zi (so'ralgan ownerId e'tiborsiz)
 export const ownScope = (a: ActorAccess, requested?: string) => (salesCan(a).reports === 'own' ? a.id : requested);
 
+// Bugungi ishlar va Sotuv paneli: Sales xodimi — faqat o'zi, rahbar va admin — hammasi (filtr bilan).
+// Finance'da bu sahifalar yo'q (TZ 2-bo'lim: unga moliyaviy hisobotlar) — 403
+export function panelScope(a: ActorAccess, requested?: string): { ownerId?: string; scope: 'own' | 'all' } {
+  const reports = salesCan(a).reports;
+  if (reports === 'finance') forbid();
+  return reports === 'own' ? { ownerId: a.id, scope: 'own' } : { ownerId: requested, scope: 'all' };
+}
+
 // Bitim mas'uli bo'la oladigan Sales darajalari (spec Q7)
 export const OWNER_LEVELS: readonly SalesLevel[] = ['rep', 'admin'];
 
