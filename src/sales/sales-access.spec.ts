@@ -1,5 +1,5 @@
 import type { ActorAccess, SalesLevel } from '../common/access.js';
-import { canEditDeal, dealActions, dealOwnerFor, ownScope, requireActivityWriter, requireDictEditor, salesCan } from './sales-access.js';
+import { canEditDeal, dealActions, dealOwnerFor, reportScope, requireActivityWriter, requireDictEditor, salesCan } from './sales-access.js';
 
 const actor = (sales: SalesLevel | null, id = 'me'): ActorAccess => ({ id, departmentId: 'd2', can: {}, scope: 'all', salary: null, sales, pages: [] });
 const mine = { ownerId: 'me' };
@@ -45,7 +45,9 @@ it("bitim mas'uli: Sales xodimi faqat o'zini qo'yadi; rahbar va Finance bitim ya
 });
 
 it("Bugungi ishlar va hisobotlar: Sales xodimi — faqat o'zi", () => {
-  expect(ownScope(actor('rep'), 'boshqa')).toBe('me');
-  expect(ownScope(actor('manager'), 'boshqa')).toBe('boshqa');
-  expect(ownScope(actor('admin'))).toBeUndefined();
+  expect(reportScope(actor('rep'), 'boshqa', 'sales')).toEqual({ ownerId: 'me', scope: 'own' });
+  expect(reportScope(actor('manager'), 'boshqa', 'sales')).toEqual({ ownerId: 'boshqa', scope: 'all' });
+  expect(reportScope(actor('admin'), undefined, 'sales').ownerId).toBeUndefined();
+  expect(reportScope(actor('finance'), undefined, 'financial').scope).toBe('all');
+  expect(() => reportScope(actor('finance'), undefined, 'sales')).toThrow();
 });

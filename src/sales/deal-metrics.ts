@@ -24,9 +24,9 @@ export function lastTouch(d: { stageChangedAt: Date; lastActivityAt: Date | null
   return act && act > d.stageChangedAt ? act : d.stageChangedAt;
 }
 
-export function isStalled(d: { status: string; stageChangedAt: Date; lastActivityAt: Date | null }, today: Date): boolean {
+export function isStalled(d: { status: string; stageChangedAt: Date; lastActivityAt: Date | null }, today: Date, days = STALLED_DAYS): boolean {
   if (d.status !== 'open') return false;
-  return (today.getTime() - lastTouch(d).getTime()) / DAY > STALLED_DAYS;
+  return (today.getTime() - lastTouch(d).getTime()) / DAY > days;
 }
 
 // Pilot holati: muddati o'tgan va natija kiritilmagan bo'lsa — overdue

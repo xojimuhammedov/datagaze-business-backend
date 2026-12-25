@@ -65,14 +65,18 @@ export function requireSalesFlag(a: ActorAccess, key: 'org' | 'deleteOrg' | 'tra
   if (!salesCan(a)[key]) forbid();
 }
 
-// Bugungi ishlar, panel, hisobotlar: Sales xodimi — faqat o'zi (so'ralgan ownerId e'tiborsiz)
-export const ownScope = (a: ActorAccess, requested?: string) => (salesCan(a).reports === 'own' ? a.id : requested);
-
 // Bugungi ishlar va Sotuv paneli: Sales xodimi — faqat o'zi, rahbar va admin — hammasi (filtr bilan).
 // Finance'da bu sahifalar yo'q (TZ 2-bo'lim: unga moliyaviy hisobotlar) — 403
 export function panelScope(a: ActorAccess, requested?: string): { ownerId?: string; scope: 'own' | 'all' } {
   const reports = salesCan(a).reports;
   if (reports === 'finance') forbid();
+  return reports === 'own' ? { ownerId: a.id, scope: 'own' } : { ownerId: requested, scope: 'all' };
+}
+
+// Hisobotlar: Sales xodimi — faqat o'zi. Finance — faqat moliyaviy hisobot (plus/minus), qolgani 403
+export function reportScope(a: ActorAccess, requested: string | undefined, kind: 'financial' | 'sales'): { ownerId?: string; scope: 'own' | 'all' } {
+  const { reports } = salesCan(a);
+  if (reports === 'finance' && kind !== 'financial') forbid();
   return reports === 'own' ? { ownerId: a.id, scope: 'own' } : { ownerId: requested, scope: 'all' };
 }
 

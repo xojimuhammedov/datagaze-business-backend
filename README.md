@@ -66,7 +66,10 @@ src/
 - `deals/:id/transfer`, `/activities`, `/pilots`, `/tender`, `/contracts`, `/expenses`, `/attachments`
 - `pilots` (+`extend`, `close`, `clickup`), `tenders/:id/stage` (orqaga qaytishda sabab majburiy)
 - `payments` (+`received`, `confirm` — avans tasdiqlansa bitim avtomatik «Faol mijoz»ga o'tadi)
-- `today`, `reports/summary`, `audit`, `dictionaries`
+- `organizations/export`, `organizations/import-template`, `POST organizations/import` (`?apply=true` — saqlash) — `.xlsx`
+- `reports/{plus-minus,pilots,lost,sources}?from=&to=` (filtr: `productId`, `ownerId`; plus/minus: `by=product|org|owner|month`; `format=xlsx` — fayl)
+- `reminder-rules`, `PUT reminder-rules/:code` (Sales admin) — eslatma qoidalari R-01…R-11. Eslatmalar: `/api/notifications` (+`:id/read`, `read-all`)
+- `today`, `dashboard/{kpi,funnel,products,risks}`, `audit`, `dictionaries`
 
 **HR** — `/api/hr`
 - `departments` (`isActive`, `DELETE` — bog'langan xodim/lavozim/vakansiya bo'lsa 409), `positions?departmentId=&active=` (shunday), `employees?roleId=` (+`salary`, `dismiss`). Xodim yaratish/tahrirlashda: lavozim tanlangan bo'limga tegishli, bo'lim/lavozim/rol faol bo'lishi shart

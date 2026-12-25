@@ -39,3 +39,7 @@ export const ADVANCE_DAYS = 10;
 export const BALANCE_DAYS = 60;
 
 export const som = (n: bigint | number) => `${Number(n).toLocaleString('ru-RU')} so'm`;
+
+// Tashkilot sohasi va hududi — frontend sales.constants.ts dagi `industries` va `regions` bilan bir xil (Excel shabloni va importi)
+export const INDUSTRIES = ['Bank', 'Moliya', 'Davlat', 'Telekom', 'Sanoat', 'Energetika', "Sog'liqni saqlash", "Ta'lim", 'Chakana savdo', 'Logistika', 'Agrosanoat'];
+export const REGIONS = ['Toshkent sh.', 'Toshkent vil.', 'Samarqand', 'Buxoro', "Farg'ona", 'Andijon', 'Namangan', 'Navoiy', 'Qashqadaryo', 'Xorazm'];

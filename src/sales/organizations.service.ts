@@ -1,14 +1,17 @@
 import { ConflictException, Injectable, NotFoundException } from '@nestjs/common';
 import { z } from 'zod';
 import { Prisma } from '../generated/prisma/client.js';
+import type { UploadedFileData } from '../common/uploads.js';
+import { addListValidation, addSheet, newWorkbook, readSheet, sheetBuffer, workbookBuffer } from '../common/xlsx.js';
 import { PrismaService } from '../prisma/prisma.service.js';
 import { diffFields } from './audit.js';
 import { PAID_PAYMENTS, revenueOf, sum } from './deal-metrics.js';
 import { audit, dealCard } from './deals.service.js';
+import { checkImport, IMPORT_MAX_ROWS, innsOf, ORG_COLUMNS } from './org-excel.js';
+import { INDUSTRIES, REGIONS } from './sales.constants.js';
 import type { CreateContact, CreateOrg, orgListQuery, UpdateContact, UpdateOrg } from './sales.schemas.js';
 
 type ListQuery = z.infer<typeof orgListQuery>;
-
 
 const ORG_LABELS = {
   name: 'Nomi',
@@ -79,6 +82,83 @@ export class OrganizationsService {
       wonDeals: deals.filter((d) => d.status === 'won').length,
       revenue: sum(deals.map(revenueOf)),
     }));
+  }
+
+  // FR-04: ro'yxat bilan bir xil filtrlar, nom bo'yicha tartiblangan
+  async exportXlsx(q: ListQuery): Promise<Buffer> {
+    const rows = (await this.list(q)).sort((a, b) => a.name.localeCompare(b.name));
+    type Row = (typeof rows)[number];
+    return sheetBuffer<Row>({
+      name: 'Tashkilotlar',
+      rows,
+      columns: [
+        ...ORG_COLUMNS.map((c) => ({
+          header: c.header,
+          width: c.width,
+          format: 'text' in c ? ('text' as const) : undefined,
+          value: (o: Row) => (c.key === 'source' ? o.source?.name : o[c.key]),
+        })),
+        { header: 'Jami bitimlar', width: 14, value: (o) => o.dealCount },
+        { header: 'Ochiq bitimlar', width: 14, value: (o) => o.openDeals },
+        { header: 'Faol bitimlar', width: 14, value: (o) => o.wonDeals },
+        { header: "Tushum (so'm)", width: 18, format: 'money', value: (o) => o.revenue },
+        { header: "Qo'shilgan", width: 12, format: 'date', value: (o) => o.createdAt },
+      ],
+    });
+  }
+
+  private activeSources() {
+    return this.prisma.leadSource.findMany({ where: { isActive: true }, select: { id: true, name: true }, orderBy: [{ sortOrder: 'asc' }, { name: 'asc' }] });
+  }
+
+  // FR-06: bo'sh varaq (namuna qatorisiz — u ham import bo'lib ketardi), tanlov ro'yxatlari ikkinchi varaqda
+  async importTemplate(): Promise<Buffer> {
+    const lists = { source: (await this.activeSources()).map((s) => s.name), industry: INDUSTRIES, region: REGIONS };
+    const wb = newWorkbook();
+    const ws = addSheet(wb, {
+      name: 'Tashkilotlar',
+      rows: [],
+      columns: ORG_COLUMNS.map((c) => ({ header: 'required' in c ? `${c.header} *` : c.header, width: c.width, format: 'text' in c ? ('text' as const) : undefined, value: () => null })),
+    });
+    const keys = Object.keys(lists) as (keyof typeof lists)[];
+    addSheet(wb, {
+      name: 'Tanlovlar',
+      rows: Array.from({ length: Math.max(...keys.map((k) => lists[k].length)) }, (_, i) => i),
+      columns: [
+        ...keys.map((k) => ({ header: ORG_COLUMNS.find((c) => c.key === k)!.header, width: 26, value: (i: number) => lists[k][i] })),
+        { header: 'Eslatma', width: 70, value: (i: number) => ["* — majburiy ustunlar", "STIR — 9 xonali raqam; bazada yoki faylda takrorlansa, qator o'tkazib yuboriladi", `Bitta faylda ko'pi bilan ${IMPORT_MAX_ROWS} ta qator`][i] },
+      ],
+    });
+    keys.forEach((k, i) => {
+      if (!lists[k].length) return;
+      const letter = 'ABC'[i];
+      const formula = `Tanlovlar!$${letter}$2:$${letter}$${lists[k].length + 1}`;
+      const target = ORG_COLUMNS.findIndex((c) => c.key === k) + 1;
+      addListValidation(ws, target, IMPORT_MAX_ROWS + 1, formula);
+    });
+    return workbookBuffer(wb);
+  }
+
+  // FR-06: apply=false — faqat tekshiruv natijasi; apply=true — qayta tekshiradi va yaroqli qatorlarni bitta tranzaksiyada saqlaydi
+  async importXlsx(file: UploadedFileData, apply: boolean, actor: string) {
+    const { header, rows } = await readSheet(file, IMPORT_MAX_ROWS);
+    const inns = innsOf(header, rows);
+    const [sources, taken] = await Promise.all([
+      this.activeSources(),
+      this.prisma.organization.findMany({ where: { inn: { in: inns } }, select: { inn: true, name: true } }),
+    ]);
+    const check = checkImport(header, rows, { sources, existing: new Map(taken.map((o) => [o.inn!, o.name])) });
+    const created = apply && check.valid.length ? await this.createMany(check.valid.map((v) => v.data), actor) : 0;
+    return { total: check.rows.length, valid: check.valid.length, invalid: check.rows.length - check.valid.length, created, rows: check.rows };
+  }
+
+  // Tekshiruvdan keyin boshqa so'rov shu STIR'ni band qilsa — unikal indeks 409 beradi, hech narsa saqlanmaydi
+  private createMany(data: CreateOrg[], actor: string): Promise<number> {
+    return this.prisma.$transaction(async (tx) => {
+      const orgs = await tx.organization.createManyAndReturn({ data, select: { id: true, name: true } });
+      await tx.auditLog.createMany({ data: orgs.map((o) => ({ byId: actor, entity: 'organization', ref: o.id, action: `Tashkilot yaratildi (Excel import): ${o.name}` })) });
+      return orgs.length;
+    });
   }
 
   // FR-07: rekvizitlar, kontaktlar, bitimlar (tushum va xarajat bilan), umumiy tushum; faoliyatlar — ko'ra oladiganga

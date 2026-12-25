@@ -8,6 +8,8 @@ import { PrismaService } from '../prisma/prisma.service.js';
 import { diffFields } from './audit.js';
 import { paymentState, pilotState } from './deal-metrics.js';
 import { audit, dealCard } from './deals.service.js';
+import { clickupClosed, tenderRollback } from './reminders.js';
+import { RemindersService } from './reminders.service.js';
 import { som, STAGE_LABEL } from './sales.constants.js';
 import type {
   auditQuery,
@@ -29,7 +31,10 @@ const CLICKUP_LABEL: Record<ClickupStatus, string> = { open: 'Ochiq', in_progres
 export class ExecutionService implements OnApplicationBootstrap {
   private readonly log = new Logger(ExecutionService.name);
 
-  constructor(private readonly prisma: PrismaService) {}
+  constructor(
+    private readonly prisma: PrismaService,
+    private readonly reminders: RemindersService,
+  ) {}
 
   onApplicationBootstrap() {
     void this.activatePilots().catch((err: unknown) => this.log.error(`Test holatlarini yangilab bo'lmadi: ${String(err)}`));
@@ -107,10 +112,11 @@ export class ExecutionService implements OnApplicationBootstrap {
   // Spec Q9: holat qo'lda o'zgartiriladi (webhook ulanguncha)
   async setClickupStatus(id: string, status: ClickupStatus, actor: string) {
     return this.prisma.$transaction(async (tx) => {
-      const t = await tx.clickupTask.findUniqueOrThrow({ where: { id }, include: { pilot: { select: { dealId: true } } } });
+      const t = await tx.clickupTask.findUniqueOrThrow({ where: { id }, include: { pilot: { select: { dealId: true, deal: { select: { id: true, ownerId: true } } } } } });
       if (t.status === status) throw new BadRequestException('Vazifa allaqachon shu holatda');
       const updated = await tx.clickupTask.update({ where: { id }, data: { status, syncedAt: new Date() } });
       await audit(tx, actor, 'clickup', id, `ClickUp vazifa holati: ${CLICKUP_LABEL[t.status]} → ${CLICKUP_LABEL[status]}`, t.pilot.dealId);
+      if (status === 'closed') await this.reminders.save(tx, clickupClosed(await this.reminders.rules(tx), today(), t, t.pilot.deal));
       return updated;
     });
   }
@@ -149,20 +155,22 @@ export class ExecutionService implements OnApplicationBootstrap {
 
   async moveTender(id: string, dto: z.infer<typeof moveTenderSchema>, actor: string) {
     return this.prisma.$transaction(async (tx) => {
-      const t = await tx.tender.findUniqueOrThrow({ where: { id }, include: { stage: true, deal: { select: { stage: true } } } });
+      const t = await tx.tender.findUniqueOrThrow({ where: { id }, include: { stage: true, deal: { select: { id: true, ownerId: true, stage: true } } } });
       if (t.deal.stage !== 'tender') throw new BadRequestException('Bitim «Tender» bosqichida emas');
       const to = await tx.tenderStage.findUnique({ where: { id: dto.toStageId } });
       if (!to) throw new BadRequestException('Tender bosqichi topilmadi');
       if (to.id === t.stageId) throw new BadRequestException('Tender allaqachon shu bosqichda');
       const rollback = to.order < t.stage.order;
       if (rollback && !dto.reason) throw new BadRequestException('Orqaga qaytish sababi majburiy');
-      const updated = await tx.tender.update({
-        where: { id },
-        data: { stageId: to.id, history: { create: { fromId: t.stageId, toId: to.id, rollback, reason: dto.reason ?? null, byId: actor, at: today() } } },
-        include: { stage: true },
+      const change = await tx.tenderStageChange.create({
+        data: { tenderId: id, fromId: t.stageId, toId: to.id, rollback, reason: dto.reason ?? null, byId: actor, at: today() },
       });
-      // R-09: orqaga qaytish rahbarga xabar sifatida auditda belgilanadi
-      await audit(tx, actor, 'tender', id, `Tender ${rollback ? 'orqaga qaytdi' : 'bosqichi'}: ${t.stage.name} → ${to.name}${rollback ? ' (R-09: rahbarga xabar)' : ''}`, t.dealId);
+      const updated = await tx.tender.update({ where: { id }, data: { stageId: to.id }, include: { stage: true } });
+      await audit(tx, actor, 'tender', id, `Tender ${rollback ? 'orqaga qaytdi' : 'bosqichi'}: ${t.stage.name} → ${to.name}`, t.dealId);
+      if (rollback) {
+        const x = { changeId: change.id, from: t.stage.name, to: to.name, reason: dto.reason! };
+        await this.reminders.save(tx, tenderRollback(await this.reminders.rules(tx), today(), x, t.deal));
+      }
       return updated;
     });
   }
@@ -261,26 +269,5 @@ export class ExecutionService implements OnApplicationBootstrap {
       orderBy: { at: 'desc' },
       take: q.limit,
     });
-  }
-
-  // ---------- Bugungi ishlar ----------
-  // ---------- Hisobot / dashboard ----------
-  async summary(ownerId?: string) {
-    const ownerWhere = ownerId ? { ownerId } : {};
-    const [byStage, won, lostByReason, paid, expenses] = await Promise.all([
-      this.prisma.deal.groupBy({ by: ['stage'], where: { ...ownerWhere }, _count: { _all: true }, _sum: { expectedAmount: true } }),
-      this.prisma.contract.aggregate({ where: { deal: ownerWhere, draft: false }, _sum: { amount: true }, _count: { _all: true } }),
-      this.prisma.deal.groupBy({ by: ['lostReasonId'], where: { ...ownerWhere, status: 'lost' }, _count: { _all: true } }),
-      this.prisma.payment.aggregate({ where: { status: 'paid', contract: { deal: ownerWhere } }, _sum: { paidAmount: true } }),
-      this.prisma.expense.aggregate({ where: { deal: ownerWhere }, _sum: { amount: true } }),
-    ]);
-    const reasons = await this.prisma.lostReason.findMany();
-    return {
-      pipeline: byStage.map((s) => ({ stage: s.stage, label: STAGE_LABEL[s.stage], count: s._count._all, amount: s._sum.expectedAmount ?? 0n })),
-      contracts: { count: won._count._all, amount: won._sum.amount ?? 0n },
-      received: paid._sum.paidAmount ?? 0n,
-      expenses: expenses._sum.amount ?? 0n,
-      lostByReason: lostByReason.map((r) => ({ reasonId: r.lostReasonId, name: reasons.find((x) => x.id === r.lostReasonId)?.name ?? '—', count: r._count._all })),
-    };
   }
 }

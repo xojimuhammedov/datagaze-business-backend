@@ -148,6 +148,7 @@ model Employee {
   confirmedPayments  Payment[]
   attachments        Attachment[]
   auditLogs          AuditLog[]
+  notifications      Notification[]
 }
 
 enum SalaryReason {
@@ -776,15 +777,16 @@ model Deal {
   stageChangedAt DateTime        @default(now()) @db.Date
   updatedAt      DateTime        @updatedAt
 
-  history     DealStageHistory[]
-  transfers   DealTransfer[]
-  activities  Activity[]
-  pilots      Pilot[]
-  expenses    Expense[]
-  tender      Tender?
-  contracts   Contract[]
-  attachments Attachment[]
-  auditLogs   AuditLog[]
+  history       DealStageHistory[]
+  transfers     DealTransfer[]
+  activities    Activity[]
+  pilots        Pilot[]
+  expenses      Expense[]
+  tender        Tender?
+  contracts     Contract[]
+  attachments   Attachment[]
+  auditLogs     AuditLog[]
+  notifications Notification[]
 
   @@index([ownerId, stage])
   @@index([orgId])
@@ -1034,4 +1036,35 @@ model AuditLog {
 
   @@index([at])
   @@index([dealId])
+}
+
+// Tizim ichidagi eslatma (TZ 6-bo'lim, R-01…R-11). (rule, ref, employeeId, date) — takrorlanmaslik kaliti:
+// date — eslatma tegishli bo'lgan sana (muddat), shuning uchun cron qayta ishlasa yangi yozuv chiqmaydi, muddat o'zgarsa — chiqadi.
+model Notification {
+  id         String    @id @default(cuid())
+  employeeId String    @db.Uuid
+  employee   Employee  @relation(fields: [employeeId], references: [id], onDelete: Cascade)
+  rule       String // R-01 …
+  ref        String // obyekt ID'si (faoliyat, test, to'lov, shartnoma, bitim …)
+  date       DateTime  @db.Date
+  text       String
+  dealId     String?
+  deal       Deal?     @relation(fields: [dealId], references: [id], onDelete: Cascade)
+  readAt     DateTime?
+  createdAt  DateTime  @default(now())
+
+  @@unique([rule, ref, employeeId, date])
+  @@index([employeeId, readAt])
+  @@index([dealId])
+}
+
+// Eslatma qoidasi sozlamasi (FR-38) — faqat admin o'zgartirganlari. Yozuvi yo'q qoida standart qiymatda (src/sales/reminders.ts)
+model ReminderRule {
+  code         String   @id
+  enabled      Boolean
+  days         Int[]
+  managerAfter Int?
+  toOwner      Boolean
+  toManager    Boolean
+  updatedAt    DateTime @updatedAt
 }

@@ -1,4 +1,6 @@
 import { z } from 'zod';
+import { RULE_CODES } from './reminders.js';
+import { PLUS_MINUS_BY } from './sales-reports.js';
 import { zDate, zDateTime, zId, zMoney, zText, zEmpId } from '../common/zod.js';
 
 const activityType = z.enum(['call', 'letter', 'meeting', 'note']);
@@ -60,6 +62,8 @@ export const orgListQuery = z.object({
   region: z.string().optional(),
   dealStatus: z.enum(ORG_DEAL_STATUSES).optional(),
 });
+// FR-06: apply berilmasa — faqat tekshirish, hech narsa saqlanmaydi
+export const orgImportQuery = z.object({ apply: z.stringbool().default(false) });
 
 // ---------- Bitim ----------
 export const dealListQuery = z.object({
@@ -193,11 +197,26 @@ export const panelQuery = z.object({ ownerId: zEmpId.optional(), productId: zId.
 export const panelPeriodQuery = panelQuery
   .extend({ from: zDate, to: zDate })
   .refine((q) => q.to >= q.from, { message: "Davr oxiri boshidan oldin bo'lmasin", path: ['to'] });
+// Hisobotlar (FR-33…FR-36): panel filtrlari + format=xlsx (ekrandagi natija fayl bo'lib); by — plus/minus kesimi
+export const reportQuery = panelPeriodQuery.safeExtend({ format: z.enum(['json', 'xlsx']).default('json') });
+export const plusMinusQuery = reportQuery.safeExtend({ by: z.enum(PLUS_MINUS_BY).default('product') });
 export const auditQuery = z.object({
   dealId: zId.optional(),
   entity: z.string().optional(),
   limit: z.coerce.number().int().min(1).max(500).default(100),
 });
+
+// Eslatma qoidasi (FR-38): to'liq holat yuboriladi. Qaysi qoidada nima sozlanishi — RemindersService.updateRule
+const ruleDays = z.number({ error: 'Kun — butun son' }).int('Kun — butun son').min(1, "Kun kamida 1 bo'lsin").max(90, 'Kun 90 dan oshmasin');
+export const ruleCodeParam = z.enum(RULE_CODES);
+export const reminderRuleSchema = z.object({
+  enabled: z.boolean(),
+  days: z.array(ruleDays).max(2),
+  managerAfter: ruleDays.nullable(),
+  toOwner: z.boolean(),
+  toManager: z.boolean(),
+});
+export type ReminderRuleInput = z.infer<typeof reminderRuleSchema>;
 
 // ---------- Sales spravochniklari: lid manbalari, rad sabablari, mahsulotlar ----------
 const dictName = z

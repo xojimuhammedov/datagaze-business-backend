@@ -1,10 +1,11 @@
-import { BadRequestException, Body, Controller, Delete, Get, Param, Patch, Post, Query, UploadedFile, UseInterceptors } from '@nestjs/common';
+import { BadRequestException, Body, Controller, Delete, Get, HttpCode, Param, Patch, Post, Put, Query, StreamableFile, UploadedFile, UseInterceptors } from '@nestjs/common';
 import { FileInterceptor } from '@nestjs/platform-express';
 import { ApiTags } from '@nestjs/swagger';
 import { z } from 'zod';
 import { type ActorAccess, ActorAccessPipe, forbid } from '../common/access.js';
 import { Actor } from '../common/actor.js';
 import { docUpload, type UploadedFileData } from '../common/uploads.js';
+import { XLSX_MIME, xlsxUpload } from '../common/xlsx.js';
 import { idParam } from '../common/zod.js';
 import { PrismaService } from '../prisma/prisma.service.js';
 import { DealsService } from './deals.service.js';
@@ -12,13 +13,17 @@ import { SalesDictionariesService } from './dictionaries.service.js';
 import { ExecutionService } from './execution.service.js';
 import { OrganizationsService } from './organizations.service.js';
 import { PanelService } from './panel.service.js';
-import { dealActions, dealOwnerFor, ownScope, panelScope, requireActivityWriter, requireDealEditor, requireDictEditor, requireSalesFlag, salesCan } from './sales-access.js';
+import { RemindersService } from './reminders.service.js';
+import { ReportsService } from './reports.service.js';
+import { dealActions, dealOwnerFor, panelScope, reportScope, requireActivityWriter, requireDealEditor, requireDictEditor, requireSalesFlag, salesCan } from './sales-access.js';
 import { SalesScopeService } from './sales-scope.service.js';
 import { TenderStagesService } from './tender-stages.service.js';
 import * as S from './sales.schemas.js';
 
 // Har bir endpoint: actor (ActorAccessPipe) va uning Sales darajasi — ruxsatlar jadvali: src/sales/sales-access.ts
 const A = () => Actor(ActorAccessPipe);
+
+const xlsxFile = (buffer: Buffer, name: string) => new StreamableFile(buffer, { type: XLSX_MIME, disposition: `attachment; filename="${name}"`, length: buffer.length });
 
 // ---------- Tashkilotlar va kontaktlar ----------
 @ApiTags('Sales · Tashkilotlar')
@@ -30,6 +35,29 @@ export class OrganizationsController {
   list(@Query({ schema: S.orgListQuery }) q: z.infer<typeof S.orgListQuery>, @A() a: ActorAccess) {
     salesCan(a);
     return this.orgs.list(q);
+  }
+
+  // Excel (FR-04, FR-06) — ':id' dan oldin turishi shart
+  @Get('organizations/export')
+  async export(@Query({ schema: S.orgListQuery }) q: z.infer<typeof S.orgListQuery>, @A() a: ActorAccess) {
+    salesCan(a);
+    return xlsxFile(await this.orgs.exportXlsx(q), 'tashkilotlar.xlsx');
+  }
+
+  @Get('organizations/import-template')
+  async importTemplate(@A() a: ActorAccess) {
+    requireSalesFlag(a, 'org');
+    return xlsxFile(await this.orgs.importTemplate(), 'tashkilotlar-shablon.xlsx');
+  }
+
+  // multipart/form-data, maydon "file" (.xlsx, 5 MB gacha). ?apply=true — saqlash, aks holda faqat tekshiruv
+  @Post('organizations/import')
+  @HttpCode(200)
+  @UseInterceptors(FileInterceptor('file', xlsxUpload))
+  import(@UploadedFile() file: UploadedFileData | undefined, @Query({ schema: S.orgImportQuery }) q: z.infer<typeof S.orgImportQuery>, @A() a: ActorAccess) {
+    requireSalesFlag(a, 'org');
+    if (!file) throw new BadRequestException('Fayl yuborilmadi (maydon: file)');
+    return this.orgs.importXlsx(file, q.apply, a.id);
   }
 
   @Get('organizations/:id')
@@ -303,11 +331,6 @@ export class ExecutionController {
     requireSalesFlag(a, 'seeActivity');
     return this.exec.listAudit(q);
   }
-
-  @Get('reports/summary')
-  summary(@Query({ schema: S.ownerQuery }) q: z.infer<typeof S.ownerQuery>, @A() a: ActorAccess) {
-    return this.exec.summary(ownScope(a, q.ownerId));
-  }
 }
 
 // ---------- Bugungi ishlar va Sotuv paneli ----------
@@ -354,6 +377,91 @@ export class PanelController {
   async risks(@Query({ schema: S.panelQuery }) q: z.infer<typeof S.panelQuery>, @A() a: ActorAccess) {
     const { ownerId } = panelScope(a, q.ownerId);
     return this.panel.risks({ ownerId, productId: q.productId });
+  }
+}
+
+// ---------- Eslatmalar ----------
+// Har kim faqat o'zinikini ko'radi. Sales darajasi yo'q xodimda ro'yxat bo'sh (403 emas — qo'ng'iroqcha hamma sahifada bor)
+@ApiTags('Eslatmalar')
+@Controller('notifications')
+export class NotificationsController {
+  constructor(private readonly reminders: RemindersService) {}
+
+  // unread — barcha o'qilmaganlar soni; items — oxirgi 50 tasi
+  @Get()
+  list(@A() a: ActorAccess) {
+    return a.sales ? this.reminders.list(a.id) : { unread: 0, items: [] };
+  }
+
+  @Post('read-all')
+  @HttpCode(200)
+  readAll(@A() a: ActorAccess) {
+    return this.reminders.readAll(a.id);
+  }
+
+  @Post(':id/read')
+  @HttpCode(200)
+  read(@Param('id', { schema: idParam }) id: string, @A() a: ActorAccess) {
+    return this.reminders.read(id, a.id);
+  }
+}
+
+// Qoidalar sozlamasi (FR-38): ko'rish — Sales darajasi bor har kim, o'zgartirish — Sales admin
+@ApiTags('Eslatmalar')
+@Controller('sales/reminder-rules')
+export class ReminderRulesController {
+  constructor(private readonly reminders: RemindersService) {}
+
+  @Get()
+  list(@A() a: ActorAccess) {
+    salesCan(a);
+    return this.reminders.listRules();
+  }
+
+  @Put(':code')
+  update(@Param('code', { schema: S.ruleCodeParam }) code: z.infer<typeof S.ruleCodeParam>, @Body({ schema: S.reminderRuleSchema }) body: S.ReminderRuleInput, @A() a: ActorAccess) {
+    requireDictEditor(a, 'all');
+    return this.reminders.updateRule(code, body, a.id);
+  }
+}
+
+// ---------- Hisobotlar ----------
+// Davr (from, to) majburiy. Sales xodimi — faqat o'z bitimlari; Finance — faqat plus/minus. ?format=xlsx — shu natija faylda.
+@ApiTags('Sales · Hisobotlar')
+@Controller('sales/reports')
+export class ReportsController {
+  constructor(private readonly reports: ReportsService) {}
+
+  // FR-33: tushum, xarajat, sof natija — mahsulot, tashkilot, mas'ul yoki oy kesimida
+  @Get('plus-minus')
+  async plusMinus(@Query({ schema: S.plusMinusQuery }) q: z.infer<typeof S.plusMinusQuery>, @A() a: ActorAccess) {
+    const { ownerId, scope } = reportScope(a, q.ownerId, 'financial');
+    const r = await this.reports.plusMinus({ ownerId, productId: q.productId }, q, q.by);
+    return q.format === 'xlsx' ? xlsxFile(await this.reports.plusMinusXlsx(r), 'plus-minus.xlsx') : { scope, ...r };
+  }
+
+  // FR-34: davrga tushgan test pilotlar
+  @Get('pilots')
+  async pilots(@Query({ schema: S.reportQuery }) q: z.infer<typeof S.reportQuery>, @A() a: ActorAccess) {
+    const { ownerId, scope } = reportScope(a, q.ownerId, 'sales');
+    const r = await this.reports.pilots({ ownerId, productId: q.productId }, q);
+    return q.format === 'xlsx' ? xlsxFile(await this.reports.pilotsXlsx(r), 'testlar.xlsx') : { scope, ...r };
+  }
+
+  // FR-35: davrda rad etilganlar — sabablar va qayta aloqa sanalari
+  @Get('lost')
+  async lost(@Query({ schema: S.reportQuery }) q: z.infer<typeof S.reportQuery>, @A() a: ActorAccess) {
+    const { ownerId, scope } = reportScope(a, q.ownerId, 'sales');
+    const r = await this.reports.lost({ ownerId, productId: q.productId }, q);
+    return q.format === 'xlsx' ? xlsxFile(await this.reports.lostXlsx(r), 'rad-etilganlar.xlsx') : { scope, ...r };
+  }
+
+  // FR-36: davrda kelgan lidlar natijasi manbalar bo'yicha
+  @Get('sources')
+  async sources(@Query({ schema: S.reportQuery }) q: z.infer<typeof S.reportQuery>, @A() a: ActorAccess) {
+    const { ownerId, scope } = reportScope(a, q.ownerId, 'sales');
+    const r = await this.reports.sources({ ownerId, productId: q.productId }, q);
+    return q.format === 'xlsx' ? xlsxFile(await this.reports.sourcesXlsx(r), 'lid-manbalari.xlsx') : { scope, ...r };
   }
 }
 

@@ -7,7 +7,7 @@ import { STAGE_LABEL, STAGE_ORDER } from './sales.constants.js';
 
 const DAY = 86_400_000;
 const daysBetween = (from: Date, to: Date) => Math.round((to.getTime() - from.getTime()) / DAY);
-const inSpan = (d: Date | null | undefined, s: Span) => !!d && d >= s.from && d <= s.to;
+export const inSpan = (d: Date | null | undefined, s: Span) => !!d && d >= s.from && d <= s.to;
 
 export interface Span {
   from: Date;
@@ -23,7 +23,7 @@ export interface DealRef {
   product: { id: string; name: string };
   owner: { id: string; fullName: string };
 }
-const ref = (d: DealRef): DealRef => ({ id: d.id, stage: d.stage, status: d.status, organization: d.organization, product: d.product, owner: d.owner });
+export const ref = (d: DealRef): DealRef => ({ id: d.id, stage: d.stage, status: d.status, organization: d.organization, product: d.product, owner: d.owner });
 
 // ---------- Bugungi ishlar ----------
 
@@ -144,7 +144,7 @@ export interface PanelDeal extends DealRef {
 
 const revenueIn = (d: PanelDeal, s: Span) =>
   sum(d.contracts.flatMap((c) => c.payments.filter((p) => p.status === 'paid' && inSpan(p.paidAt, s)).map((p) => p.paidAmount ?? 0n)));
-const pct = (part: number, whole: number) => (whole ? Math.round((part / whole) * 100) : null);
+export const pct = (part: number, whole: number) => (whole ? Math.round((part / whole) * 100) : null);
 
 // FR-28. Tushum va test xarajati — davr ichida; testdagi tashkilotlar va konversiya — hozirgi holat
 export function panelKpi(deals: PanelDeal[], cur: Span, day: Date) {
