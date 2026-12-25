@@ -80,7 +80,7 @@ describe('Sales tashkilotlari (e2e)', () => {
   });
 
   it("FR-04: qidiruv — nom, STIR, kontakt telefoni raqamlar bo'yicha (formatlanmagan)", async () => {
-    expect((await list({ q: 'turon' })).map((o) => o.id)).toEqual(['o1']);
+    expect((await list({ q: 'turon invest' })).map((o) => o.id)).toEqual(['o1']);
     expect((await list({ q: '301245781' })).map((o) => o.id)).toEqual(['o1']);
     expect((await list({ q: '934105566' })).map((o) => o.id)).toEqual(['o1']); // kontakt: +998 93 410 55 66
     expect((await list({ q: '71 200 11 22' })).map((o) => o.id)).toEqual(['o1']); // tashkilot telefoni
@@ -100,6 +100,32 @@ describe('Sales tashkilotlari (e2e)', () => {
     expect((await list({ dealStatus: 'won' })).every((o) => o.wonDeals > 0)).toBe(true);
     expect((await list({ dealStatus: 'open' })).every((o) => o.openDeals > 0)).toBe(true);
     expect((await list({ sourceId: 'ls1' })).length).toBeLessThan(all.length);
+  });
+
+  it("mijozlar bazasi: holat, muhimlik, teg va sotib olgan/olmagan filtrlari; holati yo'q tashkilot \"olmagan\"da qoladi", async () => {
+    const b = created[1];
+    const a = (await http().post('/api/sales/organizations').set(as('nilufar')).send({ name: 'E2E Mijoz holati', sourceId: 'ls1' }).expect(201)).body.id as string;
+    created.push(a);
+    await http().patch(`/api/sales/organizations/${a}`).set(as('nilufar')).send({ clientStatus: 'support', priority: 'high', tags: ['OneNet', 'OneNet'] }).expect(200);
+    await http().patch(`/api/sales/organizations/${a}`).set(as('nilufar')).send({ clientStatus: 'xato' }).expect(400);
+
+    const idsOf = async (q: Record<string, string>) => (await list(q)).map((o) => o.id);
+    const [all, sold, unsold] = [await idsOf({}), await idsOf({ sold: 'true' }), await idsOf({ sold: 'false' })];
+    expect([...sold, ...unsold].sort()).toEqual([...all].sort());
+    expect(sold).toEqual(expect.arrayContaining([a, 'o1'])); // holati bo'yicha va yutilgan bitimi bo'yicha
+    expect(unsold).toEqual(expect.arrayContaining([b, 'o18']));
+    expect(await idsOf({ clientStatus: 'support', priority: 'high', tag: 'OneNet' })).toContain(a);
+    expect(await idsOf({ clientStatus: 'none' })).toContain(b);
+    expect(await idsOf({ clientStatus: 'none' })).not.toContain(a);
+
+    const at = new Date('2026-01-02T10:00:00Z');
+    await prisma.organizationComment.create({ data: { orgId: a, at, authorName: 'E2E', text: 'Izoh' } });
+    expect((await list({ sold: 'true' })).find((o) => o.id === a)).toMatchObject({ sold: true, tags: ['OneNet'], lastCommentAt: at.toISOString(), lastComment: 'Izoh' });
+    expect((await list({ sold: 'true' }, 'gulnora')).find((o) => o.id === a)).toMatchObject({ lastComment: null });
+    expect((await http().get(`/api/sales/organizations/${a}`).set(as('nilufar')).expect(200)).body).toMatchObject({ sold: true, comments: [{ text: 'Izoh', authorName: 'E2E' }] });
+    expect((await http().get(`/api/sales/organizations/${a}`).set(as('gulnora')).expect(200)).body.comments).toEqual([]); // Finance faoliyatlarni ko'rmaydi
+    const log = await prisma.auditLog.findMany({ where: { ref: a } });
+    expect(log.some((l) => l.action.includes('Mijoz holati: — → Texnik yordamda') && l.action.includes('Teglar: — → OneNet'))).toBe(true);
   });
 
   it("FR-07 va Q13: kartochka, kontakt qo'shish va tahrirlash, o'zgarishlar auditda \"eski → yangi\"", async () => {

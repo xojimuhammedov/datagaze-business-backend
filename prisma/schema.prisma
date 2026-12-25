@@ -699,24 +699,63 @@ model TenderStage {
 // SALES — tashkilotlar va bitimlar
 // =====================================================================
 
+// Mijozlar bazasidagi holat (bitimdan mustaqil): signed va support — sotib olgan; null — aniqlanmagan
+enum ClientStatus {
+  new
+  call
+  contacted
+  meeting
+  offer
+  demo
+  signed
+  support
+}
+
+enum ClientPriority {
+  urgent
+  high
+  normal
+  low
+}
+
 model Organization {
-  id        String      @id @default(cuid())
-  name      String
+  id           String                @id @default(cuid())
+  name         String
   // FR-05: majburiy faqat nom va lid manbasi; STIR bo'lsa — unikal (NULL lar takrorlanishi mumkin)
-  inn       String?     @unique
-  industry  String?
-  region    String?
-  address   String?
-  phone     String?
-  email     String?
-  website   String?
-  sourceId  String?
-  source    LeadSource? @relation(fields: [sourceId], references: [id], onDelete: Restrict)
-  note      String?
-  contacts  Contact[]
-  deals     Deal[]
-  createdAt DateTime    @default(now()) @db.Date
-  updatedAt DateTime    @updatedAt
+  inn          String?               @unique
+  industry     String?
+  region       String?
+  address      String?
+  phone        String?
+  email        String?
+  website      String?
+  sourceId     String?
+  source       LeadSource?           @relation(fields: [sourceId], references: [id], onDelete: Restrict)
+  note         String?
+  clientStatus ClientStatus?
+  priority     ClientPriority?
+  tags         String[]              @default([])
+  // ClickUp kartalari (mijozlar bazasi importi): qayta import shu ID bo'yicha takrorni taniydi; birlashtirilgan tashkilotda bir nechta
+  clickupIds   String[]              @default([])
+  contacts     Contact[]
+  comments     OrganizationComment[]
+  deals        Deal[]
+  createdAt    DateTime              @default(now()) @db.Date
+  updatedAt    DateTime              @updatedAt
+
+  @@index([clientStatus])
+}
+
+// Bitimga bog'lanmagan izohlar tarixi (ClickUp'dan). Muallif — matn: tizimda xodim bo'lmasligi mumkin
+model OrganizationComment {
+  id           String       @id @default(cuid())
+  orgId        String
+  organization Organization @relation(fields: [orgId], references: [id], onDelete: Cascade)
+  at           DateTime
+  authorName   String?
+  text         String
+
+  @@index([orgId, at])
 }
 
 model Contact {

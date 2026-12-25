@@ -8,7 +8,7 @@ import { diffFields } from './audit.js';
 import { PAID_PAYMENTS, revenueOf, sum } from './deal-metrics.js';
 import { audit, dealCard } from './deals.service.js';
 import { checkImport, IMPORT_MAX_ROWS, innsOf, ORG_COLUMNS } from './org-excel.js';
-import { INDUSTRIES, REGIONS } from './sales.constants.js';
+import { CLIENT_STATUS_LABELS, INDUSTRIES, PRIORITY_LABELS, REGIONS, SOLD_CLIENT_STATUSES } from './sales.constants.js';
 import type { CreateContact, CreateOrg, orgListQuery, UpdateContact, UpdateOrg } from './sales.schemas.js';
 
 type ListQuery = z.infer<typeof orgListQuery>;
@@ -24,6 +24,9 @@ const ORG_LABELS = {
   website: 'Veb-sayt',
   sourceId: 'Lid manbasi',
   note: 'Izoh',
+  clientStatus: 'Mijoz holati',
+  priority: 'Muhimlik',
+  tags: 'Teglar',
 } as const;
 
 const CONTACT_LABELS = { fullName: 'F.I.Sh.', position: 'Lavozim', phone: 'Telefon', email: 'Email', isDecisionMaker: 'Qaror qabul qiluvchi' } as const;
@@ -36,20 +39,35 @@ function dealStatusWhere(s: ListQuery['dealStatus']): Prisma.OrganizationWhereIn
   return {};
 }
 
+// Sotib olgan mijoz: bazadagi holati shunday yoki bitimi yutilgan (shartnomasi keyin tugagan bo'lsa ham)
+// NOT bilan teskarilab bo'lmaydi: holati null bo'lgan tashkilotlar SQL'da tushib qoladi
+function soldWhere(sold: boolean | undefined): Prisma.OrganizationWhereInput {
+  if (sold === undefined) return {};
+  const statuses = [...SOLD_CLIENT_STATUSES];
+  const wonDeal: Prisma.DealWhereInput = { status: { in: ['won', 'churned'] } };
+  if (sold) return { OR: [{ clientStatus: { in: statuses } }, { deals: { some: wonDeal } }] };
+  return { AND: [{ OR: [{ clientStatus: null }, { clientStatus: { notIn: statuses } }] }, { deals: { none: wonDeal } }] };
+}
+
+const isSold = (o: { clientStatus: string | null; deals: { status: string }[] }) =>
+  SOLD_CLIENT_STATUSES.some((s) => s === o.clientStatus) || o.deals.some((d) => d.status === 'won' || d.status === 'churned');
+
+const labelOf = (labels: Record<string, string>, v: unknown) => (typeof v === 'string' && labels[v]) || '—';
+
 const likeEscape = (s: string) => s.replace(/[\\%_]/g, (c) => `\\${c}`);
 
 @Injectable()
 export class OrganizationsService {
   constructor(private readonly prisma: PrismaService) {}
 
-  // Qidiruv: nom va STIR — matn bo'yicha; telefon (tashkilot va kontaktlar) — faqat raqamlar bo'yicha ("+998 90 123" = "99890123")
+  // Qidiruv: nom, STIR va izoh (unda ClickUp'dagi asl nom bor) — matn bo'yicha; telefon (tashkilot va kontaktlar) — faqat raqamlar bo'yicha ("+998 90 123" = "99890123")
   private async searchIds(q: string): Promise<string[]> {
     const text = `%${likeEscape(q)}%`;
     const digits = q.replace(/\D/g, '');
     const phone = digits.length >= 3 ? `%${digits}%` : null;
     const rows = await this.prisma.$queryRaw<{ id: string }[]>`
       SELECT o.id FROM "Organization" o
-      WHERE o.name ILIKE ${text} OR o.inn LIKE ${text}
+      WHERE o.name ILIKE ${text} OR o.inn LIKE ${text} OR o.note ILIKE ${text}
         OR (${phone}::text IS NOT NULL AND (
           regexp_replace(coalesce(o.phone, ''), '\\D', '', 'g') LIKE ${phone}
           OR EXISTS (SELECT 1 FROM "Contact" c WHERE c."orgId" = o.id AND regexp_replace(coalesce(c.phone, ''), '\\D', '', 'g') LIKE ${phone})
@@ -57,7 +75,8 @@ export class OrganizationsService {
     return rows.map((r) => r.id);
   }
 
-  async list(q: ListQuery) {
+  // Oxirgi izoh matni — faqat faoliyatlarni ko'ra oladiganga (kartochkadagi kabi); sanasi — hammaga
+  async list(q: ListQuery, withActivities = false) {
     const ids = q.q ? await this.searchIds(q.q) : undefined;
     const rows = await this.prisma.organization.findMany({
       where: {
@@ -65,17 +84,26 @@ export class OrganizationsService {
         industry: q.industry,
         region: q.region,
         ...(ids ? { id: { in: ids } } : {}),
-        ...dealStatusWhere(q.dealStatus),
+        clientStatus: q.clientStatus === 'none' ? null : q.clientStatus,
+        priority: q.priority,
+        ...(q.tag ? { tags: { has: q.tag } } : {}),
+        AND: [dealStatusWhere(q.dealStatus), soldWhere(q.sold)],
       },
       include: {
         source: { select: { id: true, name: true } },
         _count: { select: { contacts: true } },
+        contacts: { select: { fullName: true, phone: true }, orderBy: [{ isDecisionMaker: 'desc' }, { fullName: 'asc' }], take: 1 },
+        comments: { select: { at: true, text: true }, orderBy: { at: 'desc' }, take: 1 },
         deals: { select: { status: true, ...PAID_PAYMENTS } },
       },
       orderBy: { createdAt: 'desc' },
     });
-    return rows.map(({ deals, _count, ...o }) => ({
+    return rows.map(({ deals, _count, contacts, comments, ...o }) => ({
       ...o,
+      sold: isSold({ clientStatus: o.clientStatus, deals }),
+      contact: contacts[0] ?? null,
+      lastCommentAt: comments[0]?.at ?? null,
+      lastComment: withActivities ? (comments[0]?.text ?? null) : null,
       contactCount: _count.contacts,
       dealCount: deals.length,
       openDeals: deals.filter((d) => d.status === 'open').length,
@@ -88,6 +116,13 @@ export class OrganizationsService {
   async exportXlsx(q: ListQuery): Promise<Buffer> {
     const rows = (await this.list(q)).sort((a, b) => a.name.localeCompare(b.name));
     type Row = (typeof rows)[number];
+    const exportValue = (key: (typeof ORG_COLUMNS)[number]['key'], o: Row) => {
+      if (key === 'source') return o.source?.name;
+      if (key === 'clientStatus') return o.clientStatus && CLIENT_STATUS_LABELS[o.clientStatus];
+      if (key === 'priority') return o.priority && PRIORITY_LABELS[o.priority];
+      if (key === 'tags') return o.tags.join(', ');
+      return o[key];
+    };
     return sheetBuffer<Row>({
       name: 'Tashkilotlar',
       rows,
@@ -96,7 +131,7 @@ export class OrganizationsService {
           header: c.header,
           width: c.width,
           format: 'text' in c ? ('text' as const) : undefined,
-          value: (o: Row) => (c.key === 'source' ? o.source?.name : o[c.key]),
+          value: (o: Row) => exportValue(c.key, o),
         })),
         { header: 'Jami bitimlar', width: 14, value: (o) => o.dealCount },
         { header: 'Ochiq bitimlar', width: 14, value: (o) => o.openDeals },
@@ -113,7 +148,7 @@ export class OrganizationsService {
 
   // FR-06: bo'sh varaq (namuna qatorisiz — u ham import bo'lib ketardi), tanlov ro'yxatlari ikkinchi varaqda
   async importTemplate(): Promise<Buffer> {
-    const lists = { source: (await this.activeSources()).map((s) => s.name), industry: INDUSTRIES, region: REGIONS };
+    const lists = { source: (await this.activeSources()).map((s) => s.name), industry: INDUSTRIES, region: REGIONS, clientStatus: Object.values(CLIENT_STATUS_LABELS), priority: Object.values(PRIORITY_LABELS) };
     const wb = newWorkbook();
     const ws = addSheet(wb, {
       name: 'Tashkilotlar',
@@ -131,7 +166,7 @@ export class OrganizationsService {
     });
     keys.forEach((k, i) => {
       if (!lists[k].length) return;
-      const letter = 'ABC'[i];
+      const letter = 'ABCDE'[i];
       const formula = `Tanlovlar!$${letter}$2:$${letter}$${lists[k].length + 1}`;
       const target = ORG_COLUMNS.findIndex((c) => c.key === k) + 1;
       addListValidation(ws, target, IMPORT_MAX_ROWS + 1, formula);
@@ -168,6 +203,7 @@ export class OrganizationsService {
       include: {
         source: { select: { id: true, name: true } },
         contacts: { orderBy: [{ isDecisionMaker: 'desc' }, { fullName: 'asc' }] },
+        comments: { select: { id: true, at: true, authorName: true, text: true }, orderBy: { at: 'desc' } },
         deals: { include: { ...dealCard, ...PAID_PAYMENTS, expenses: { select: { amount: true } } }, orderBy: { createdAt: 'desc' } },
       },
     });
@@ -191,7 +227,7 @@ export class OrganizationsService {
       : [];
     const revenue = sum(deals.map((d) => d.revenue));
     const cost = sum(deals.map((d) => d.cost));
-    return { ...org, deals, revenue, cost, net: revenue - cost, activities };
+    return { ...org, comments: withActivities ? org.comments : [], sold: isSold(org), deals, revenue, cost, net: revenue - cost, activities };
   }
 
   // FR-05: STIR takrorlansa — 409, mavjud tashkilot nomi bilan (frontend shuni ko'rsatadi)
@@ -218,7 +254,11 @@ export class OrganizationsService {
     const sources = new Map(
       (await this.prisma.leadSource.findMany({ where: { id: { in: sourceIds } }, select: { id: true, name: true } })).map((s) => [s.id, s.name]),
     );
-    const changes = diffFields(before, dto, ORG_LABELS, { sourceId: (v) => (v ? (sources.get(String(v)) ?? String(v)) : '—') });
+    const changes = diffFields(before, dto, ORG_LABELS, {
+      sourceId: (v) => (v ? (sources.get(String(v)) ?? String(v)) : '—'),
+      clientStatus: (v) => labelOf(CLIENT_STATUS_LABELS, v),
+      priority: (v) => labelOf(PRIORITY_LABELS, v),
+    });
     return this.prisma.$transaction(async (tx) => {
       const org = await tx.organization.update({ where: { id }, data: dto });
       if (changes.length) await audit(tx, actor, 'organization', id, `Tashkilot o'zgartirildi — ${changes.join('; ')}`);

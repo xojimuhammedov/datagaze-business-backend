@@ -30,6 +30,7 @@
     "db:studio": "prisma studio",
     "db:psql": "docker exec -i datagaze-crm-db psql -U datagaze -d datagaze_crm",
     "admin:create": "tsx scripts/create-admin.ts",
+    "clients:import": "tsx scripts/import-clients.ts",
     "prisma:generate": "prisma generate",
     "postinstall": "prisma generate"
   },

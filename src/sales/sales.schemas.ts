@@ -1,5 +1,6 @@
 import { z } from 'zod';
 import { RULE_CODES } from './reminders.js';
+import { CLIENT_STATUS_LABELS, PRIORITY_LABELS } from './sales.constants.js';
 import { PLUS_MINUS_BY } from './sales-reports.js';
 import { zDate, zDateTime, zId, zMoney, zText, zEmpId } from '../common/zod.js';
 
@@ -24,6 +25,10 @@ const optEmail = z
   .nullable()
   .optional();
 
+const keys = <T extends Record<string, string>>(o: T) => Object.keys(o) as [keyof T & string, ...(keyof T & string)[]];
+const clientStatuses = keys(CLIENT_STATUS_LABELS);
+const priorities = keys(PRIORITY_LABELS);
+
 // FR-05: majburiy — nom va lid manbasi; STIR takrorlansa 409 (mavjud tashkilot nomi bilan)
 export const createOrgSchema = z.object({
   name: zText.max(200),
@@ -32,10 +37,13 @@ export const createOrgSchema = z.object({
   industry: optText(100),
   region: optText(100),
   address: optText(),
-  phone: optText(50),
+  phone: optText(100),
   email: optEmail,
   website: optText(200),
   note: optText(2000),
+  clientStatus: z.enum(clientStatuses).nullable().optional(),
+  priority: z.enum(priorities).nullable().optional(),
+  tags: z.array(zText.max(40)).max(20).transform((v) => [...new Set(v)]).optional(),
 });
 export const updateOrgSchema = createOrgSchema.partial();
 export type CreateOrg = z.infer<typeof createOrgSchema>;
@@ -61,6 +69,11 @@ export const orgListQuery = z.object({
   industry: z.string().optional(),
   region: z.string().optional(),
   dealStatus: z.enum(ORG_DEAL_STATUSES).optional(),
+  // Mijozlar bazasi: none — holati aniqlanmagan; sold — holati "sotib olgan" yoki yutilgan bitimi bor
+  clientStatus: z.enum([...clientStatuses, 'none']).optional(),
+  priority: z.enum(priorities).optional(),
+  tag: z.string().trim().min(1).optional(),
+  sold: z.stringbool().optional(),
 });
 // FR-06: apply berilmasa — faqat tekshirish, hech narsa saqlanmaydi
 export const orgImportQuery = z.object({ apply: z.stringbool().default(false) });

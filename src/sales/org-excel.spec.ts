@@ -21,6 +21,16 @@ describe('Tashkilotlar importini tekshirish (FR-06)', () => {
     expect(r.valid[0].data).toMatchObject({ sourceId: 'ls6', industry: "Ta'lim", region: "Farg'ona", inn: null });
   });
 
+  it("mijoz holati, muhimlik va teglar: yorliqdan kodga; ro'yxatda yo'q holat — xato", () => {
+    const head = ['Nomi', 'Lid manbasi', 'Mijoz holati', 'Muhimlik', 'Teglar'];
+    const r = checkImport(head, sheet(['A', 'Baza', 'shartnoma imzolangan', 'Oʻrta', 'OneNet, 2026'], ['B', 'Baza'], ['C', 'Baza', 'BANK']), ctx);
+    expect(r.valid.map((v) => v.data)).toEqual([
+      expect.objectContaining({ clientStatus: 'signed', priority: 'normal', tags: ['OneNet', '2026'] }),
+      expect.objectContaining({ clientStatus: null, priority: null, tags: [] }),
+    ]);
+    expect(r.rows[2].errors).toEqual(['Mijoz holati: "BANK" ro\'yxatda yo\'q']);
+  });
+
   it('majburiy maydonlar va noma\'lum manba, soha', () => {
     expect(errorsOf(['', '', ''], ['Gamma', '', "Yo'q manba", 'Kosmos'])).toEqual([
       ['Nomi majburiy', 'Lid manbasi majburiy'],

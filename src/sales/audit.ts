@@ -1,9 +1,10 @@
 // Audit (spec Q13): PATCH o'zgargan maydonlarni "Nomi: eski → yangi" ko'rinishida yozadi. Tashkilot va bitim uchun bir xil.
 
-type Value = string | number | bigint | boolean | Date | null | undefined;
+type Value = string | number | bigint | boolean | Date | string[] | null | undefined;
 
 const show = (v: Value): string => {
   if (v == null || v === '') return '—';
+  if (Array.isArray(v)) return v.join(', ') || '—';
   if (v instanceof Date) return v.toISOString().slice(0, 10);
   if (typeof v === 'boolean') return v ? 'ha' : "yo'q";
   return String(v);

@@ -42,4 +42,18 @@ export const som = (n: bigint | number) => `${Number(n).toLocaleString('ru-RU')}
 
 // Tashkilot sohasi va hududi — frontend sales.constants.ts dagi `industries` va `regions` bilan bir xil (Excel shabloni va importi)
 export const INDUSTRIES = ['Bank', 'Moliya', 'Davlat', 'Telekom', 'Sanoat', 'Energetika', "Sog'liqni saqlash", "Ta'lim", 'Chakana savdo', 'Logistika', 'Agrosanoat'];
-export const REGIONS = ['Toshkent sh.', 'Toshkent vil.', 'Samarqand', 'Buxoro', "Farg'ona", 'Andijon', 'Namangan', 'Navoiy', 'Qashqadaryo', 'Xorazm'];
+export const REGIONS = ['Toshkent sh.', 'Toshkent vil.', 'Samarqand', 'Buxoro', "Farg'ona", 'Andijon', 'Namangan', 'Navoiy', 'Qashqadaryo', 'Xorazm', 'Jizzax', 'Sirdaryo', 'Surxondaryo', "Qoraqalpog'iston"];
+
+// Mijoz holati va muhimligi — nomlari frontend organization.constants.ts bilan bir xil (Excel eksport va import)
+export const CLIENT_STATUS_LABELS = {
+  new: 'Yangi',
+  call: "Qo'ng'iroq",
+  contacted: "Bog'lanilgan",
+  meeting: 'Uchrashuv',
+  offer: 'Tijorat taklifi',
+  demo: "Demo o'rnatilgan",
+  signed: 'Shartnoma imzolangan',
+  support: 'Texnik yordamda',
+} as const;
+export const SOLD_CLIENT_STATUSES = ['signed', 'support'] as const satisfies (keyof typeof CLIENT_STATUS_LABELS)[];
+export const PRIORITY_LABELS = { urgent: 'Shoshilinch', high: 'Yuqori', normal: "O'rta", low: 'Past' } as const;

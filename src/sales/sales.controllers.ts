@@ -33,8 +33,7 @@ export class OrganizationsController {
 
   @Get('organizations')
   list(@Query({ schema: S.orgListQuery }) q: z.infer<typeof S.orgListQuery>, @A() a: ActorAccess) {
-    salesCan(a);
-    return this.orgs.list(q);
+    return this.orgs.list(q, salesCan(a).seeActivity);
   }
 
   // Excel (FR-04, FR-06) — ':id' dan oldin turishi shart

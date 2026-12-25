@@ -1,6 +1,6 @@
 import { BadRequestException } from '@nestjs/common';
 import type { SheetRow } from '../common/xlsx.js';
-import { INDUSTRIES, REGIONS } from './sales.constants.js';
+import { CLIENT_STATUS_LABELS, INDUSTRIES, PRIORITY_LABELS, REGIONS } from './sales.constants.js';
 import { type CreateOrg, createOrgSchema } from './sales.schemas.js';
 
 // Tashkilotlar Excel'i (TZ FR-04, FR-06): eksport, shablon va import uchun bitta ustunlar ro'yxati.
@@ -19,6 +19,9 @@ export const ORG_COLUMNS = [
   { key: 'address', header: 'Manzil', width: 36 },
   { key: 'website', header: 'Veb-sayt', width: 24 },
   { key: 'note', header: 'Izoh', width: 40 },
+  { key: 'clientStatus', header: 'Mijoz holati', width: 24 },
+  { key: 'priority', header: 'Muhimlik', width: 14 },
+  { key: 'tags', header: 'Teglar', width: 20 },
 ] as const satisfies readonly { key: string; header: string; width: number; required?: boolean; text?: boolean }[];
 
 type OrgColumnKey = (typeof ORG_COLUMNS)[number]['key'];
@@ -78,11 +81,16 @@ export function checkImport(header: string[], sheet: SheetRow[], ctx: ImportCont
     const source = get('source');
 
     // Ro'yxatdagi qiymat (formadagi select bilan bir xil): yozilishi ro'yxatdagiga keltiriladi
-    const fromList = (k: 'industry' | 'region', list: readonly string[]) => {
+    const fromList = (k: 'industry' | 'region' | 'clientStatus' | 'priority', list: readonly string[]) => {
       const v = get(k);
       const hit = list.find((x) => normalize(x) === normalize(v));
       if (v && !hit) errors.push(`${HEADER.get(k)}: "${v}" ro'yxatda yo'q`);
       return hit ?? '';
+    };
+
+    const fromLabels = (k: 'clientStatus' | 'priority', labels: Record<string, string>) => {
+      const label = fromList(k, Object.values(labels));
+      return Object.keys(labels).find((x) => labels[x] === label) ?? null;
     };
 
     if (!get('name')) errors.push('Nomi majburiy');
@@ -101,6 +109,9 @@ export function checkImport(header: string[], sheet: SheetRow[], ctx: ImportCont
       address: get('address'),
       website: get('website'),
       note: get('note'),
+      clientStatus: fromLabels('clientStatus', CLIENT_STATUS_LABELS),
+      priority: fromLabels('priority', PRIORITY_LABELS),
+      tags: get('tags').split(',').map((t) => t.trim()).filter(Boolean),
     });
     if (!parsed.success) {
       for (const i of parsed.error.issues) {
